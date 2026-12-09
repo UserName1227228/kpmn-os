@@ -1,0 +1,9 @@
+# Классический синий файловый менеджер
+название = Синяя (Norton)
+bg = #0000AA
+fg = #FFFFFF
+acc = #FFFF55
+ink = #000070
+dim = #9BB0FF
+shade = #000030
+laurel = #55FF55

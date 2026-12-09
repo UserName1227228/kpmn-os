@@ -10,40 +10,58 @@ local ui = { W = 80, H = 25, depth = 8, theme = "red" }
 local gpu
 local pal = false
 
-local THEMES = {
-  red = { title = "Красная (КПМН)", bg = 0xC60C30, fg = 0xFFFFFF, acc = 0x8BC040, ink = 0x000000, dim = 0xF0B0B8 },
-  green = { title = "Зелёная (80-е)", bg = 0x000000, fg = 0x33FF33, acc = 0xAAFFAA, ink = 0x003300, dim = 0x1E9E1E },
-}
-ui.themeList = { "red", "green" }
-
-function ui.themeTitle(name)
-  return (THEMES[name] or THEMES.red).title
+-- ------------------------------------------------------------
+--  Темы: цвета берутся из библиотеки themes (встроенные + файлы
+--  /kpmn/themes/*.txt). На 2-м и 3-м уровне видеокарты цвета роли
+--  кладутся в палитру (точные цвета, без округления до 240 оттенков).
+-- ------------------------------------------------------------
+function ui.themeList()
+  local ok, themes = pcall(require, "themes")
+  if ok then return themes.list() end
+  return { "red" }
 end
 
--- ------------------------------------------------------------
---  Инициализация экрана и цвета
--- ------------------------------------------------------------
+function ui.themeTitle(name)
+  local ok, themes = pcall(require, "themes")
+  if ok then return themes.title(name) end
+  return tostring(name)
+end
+
+local function loadTheme(name)
+  local ok, themes = pcall(require, "themes")
+  if ok then
+    local ok2, t, w = pcall(themes.get, name)
+    if ok2 and t then return t, themes end
+  end
+  return { bg = 0xC60C30, fg = 0xFFFFFF, acc = 0xFFE066, ink = 0x000000,
+           dim = 0xFFC9D0, shade = 0x000000, laurel = 0x8BC040 }, nil
+end
+
+local ROLES = { "bg", "fg", "acc", "ink", "dim", "shade", "laurel" }
+
 function ui.setTheme(name)
-  local t = THEMES[name] or THEMES.red
-  ui.theme = THEMES[name] and name or "red"
+  local t = loadTheme(name)
+  ui.theme = tostring(name or "red")
+  ui.themeData = t
   local depth = gpu.getDepth()
   ui.depth = depth
-  if depth == 4 then
-    pal = true
-    pcall(function()
-      gpu.setPaletteColor(0, t.bg)
-      gpu.setPaletteColor(1, t.fg)
-      gpu.setPaletteColor(2, t.acc)
-      gpu.setPaletteColor(3, t.ink)
-      gpu.setPaletteColor(4, t.dim)
-    end)
-    ui.BG, ui.FG, ui.ACC, ui.INK, ui.DIM = 0, 1, 2, 3, 4
-  elseif depth == 1 then
-    pal = false
+  pal = false
+  if depth == 1 then
     ui.BG, ui.FG, ui.ACC, ui.INK, ui.DIM = 0x000000, 0xFFFFFF, 0xFFFFFF, 0x000000, 0xFFFFFF
+    ui.SHADE, ui.LAUREL = 0x000000, 0xFFFFFF
   else
-    pal = false
-    ui.BG, ui.FG, ui.ACC, ui.INK, ui.DIM = t.bg, t.fg, t.acc, t.ink, t.dim
+    local ok = pcall(function()
+      for i, r in ipairs(ROLES) do
+        if gpu.getPaletteColor(i - 1) ~= t[r] then gpu.setPaletteColor(i - 1, t[r]) end
+      end
+    end)
+    if ok then
+      pal = true
+      ui.BG, ui.FG, ui.ACC, ui.INK, ui.DIM, ui.SHADE, ui.LAUREL = 0, 1, 2, 3, 4, 5, 6
+    else
+      ui.BG, ui.FG, ui.ACC, ui.INK, ui.DIM = t.bg, t.fg, t.acc, t.ink, t.dim
+      ui.SHADE, ui.LAUREL = t.shade, t.laurel
+    end
   end
   ui.pal = pal
 end
@@ -58,7 +76,19 @@ function ui.init(theme)
   local mw, mh = gpu.maxResolution()
   gpu.setResolution(math.min(80, mw), math.min(25, mh))
   ui.W, ui.H = gpu.getResolution()
+  ui.baseDepth = gpu.getDepth()
   ui.setTheme(theme or "red")
+end
+
+-- вернуть экран в состояние ОС (после программ, менявших разрешение/цвета)
+function ui.restore()
+  pcall(function()
+    local w, h = gpu.getResolution()
+    if w ~= ui.W or h ~= ui.H then gpu.setResolution(ui.W, ui.H) end
+    if ui.baseDepth and gpu.getDepth() ~= ui.baseDepth then gpu.setDepth(ui.baseDepth) end
+  end)
+  ui.setTheme(ui.theme)
+  ui.col(ui.FG, ui.BG)
 end
 
 local function sf(c) gpu.setForeground(c, pal) end
@@ -163,7 +193,7 @@ end
 -- ------------------------------------------------------------
 function ui.shadow(x, y, w, h)
   if ui.depth == 1 then return end
-  sf(ui.DIM) sb(ui.INK)
+  sf(ui.DIM) sb(ui.SHADE)
   for r = y + 1, math.min(y + h, ui.H) do
     for c = x + w, math.min(x + w + 1, ui.W) do
       local ch = gpu.get(c, r)

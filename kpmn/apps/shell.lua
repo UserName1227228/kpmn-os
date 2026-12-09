@@ -18,6 +18,15 @@ local W, H = ui.W, ui.H
 -- ------------------------------------------------------------
 --  Запуск Lua-программ
 -- ------------------------------------------------------------
+-- слой совместимости с OpenOS (отключается в Настройках)
+function shell.compat()
+  if sys.cfg.compat == false then return nil end
+  local ok, o = pcall(require, "openos")
+  if not ok then return nil end
+  o.bind(shell)
+  return o
+end
+
 local function makeenv(args)
   local env = setmetatable({}, { __index = _G })
   local function join(...)
@@ -44,19 +53,35 @@ local function makeenv(args)
   }
   env.component, env.computer, env.unicode = component, computer, unicode
   env._G = env
+  local o = shell.compat()
+  if o then o.extend(env) end
   return env
 end
 
 function shell.runfile(path, args)
+  args = args or {}
   local code, e = vfs.read(path)
   if not code then println("?" .. tostring(e)) return end
-  local f, err = load(code, "=" .. path, "t", makeenv(args))
+  code = (code:gsub("^#![^\n]*", ""))
+  local f, err = load(code, "=" .. path, "bt", makeenv(args))
   if not f then println("?" .. tostring(err)) return end
-  local ok, e2 = xpcall(f, function(m) return tostring(m) end)
+  local o = shell.compat()
+  if o then o.setCurrent(path) end
+  local ok, e2 = xpcall(f, function(m)
+    if type(m) == "table" then return m end
+    return tostring(m)
+  end, table.unpack(args))
+  if o then o.dispose() o.setCurrent(nil) end
+  ui.restore()
+  term.sync()
   ui.col(ui.FG, ui.BG)
   local cx = term.pos()
   if cx > 1 then term.newline() end
-  if not ok then println("?ОШИБКА ВЫПОЛНЕНИЯ: " .. tostring(e2)) end
+  if not ok then
+    if o and o.isExit(e2) then return end
+    if e2 == "interrupted" then println("ПРЕРВАНО (CTRL+ALT+C)") return end
+    println("?ОШИБКА ВЫПОЛНЕНИЯ: " .. tostring(e2))
+  end
 end
 
 -- запуск программы из рабочего стола: чистый экран, затем ожидание клавиши
@@ -94,6 +119,9 @@ local helpList = {
   { "УСТАНОВИТЬ", "УСТАНОВИТЬ KPMN-OS НА ДИСК (INSTALL)" },
   { "НОСИТЕЛЬ", "СОЗДАТЬ УСТАНОВОЧНЫЙ ДИСК (MKMEDIA)" },
   { "ОБНОВИТЬ", "ОБНОВИТЬ С GITHUB (UPDATE)" },
+  { "ТЕМА [ИМЯ]", "ТЕМЫ ОФОРМЛЕНИЯ, СВОИ ТЕМЫ .TXT (THEME)" },
+  { "WGET URL [ФАЙЛ]", "СКАЧАТЬ ФАЙЛ ИЗ ИНТЕРНЕТА" },
+  { "PASTEBIN GET КОД", "СКАЧАТЬ/ЗАПУСТИТЬ ПРОГРАММУ С PASTEBIN" },
   { "ВРЕМЯ", "ВРЕМЯ (TIME)" },
   { "РАБОТА", "ВРЕМЯ С ЗАПУСКА (UPTIME)" },
   { "ГУДОК [ГЦ] [СЕК]", "ЗВУК (BEEP)" },
@@ -109,7 +137,7 @@ cmds["помощь"] = function()
     out[#out + 1] = string.format("%s%s%s", h[1], string.rep(" ", math.max(1, 22 - ulen(h[1]))), h[2])
   end
   out[#out + 1] = ""
-  out[#out + 1] = "ПРОГРАММЫ ИЗ /BIN ЗАПУСКАЮТСЯ ПО ИМЕНИ."
+  out[#out + 1] = "ПРОГРАММЫ ИЗ /BIN, /USR/BIN, /HOME/BIN ЗАПУСКАЮТСЯ ПО ИМЕНИ (ПРОГРАММЫ OPENOS - ТОЖЕ)."
   term.paged(out)
 end
 
@@ -307,6 +335,105 @@ cmds["выход"] = function() state.quit = true end
 cmds["перезагрузка"] = function() sys.shutdown(true) end
 cmds["выкл"] = function() sys.shutdown(false) end
 
+-- ------------------------------------------------------------
+--  Темы оформления
+-- ------------------------------------------------------------
+cmds["тема"] = function(a)
+  local themes = require("themes")
+  local sub = a[1] and unicode.lower(a[1])
+  if not sub then
+    println("ТЕМЫ (ТЕКУЩАЯ ОТМЕЧЕНА *):")
+    for _, id in ipairs(themes.list()) do
+      local t, w = themes.get(id)
+      println(string.format("%s %-16s %s%s", id == ui.theme and "*" or " ", id, t.title or "",
+        #w > 0 and ("  [ЗАМЕЧАНИЙ: " .. #w .. "]") or ""))
+    end
+    println("")
+    println("ТЕМА ИМЯ         - ПРИМЕНИТЬ")
+    println("ТЕМА НОВАЯ ИМЯ [ОСНОВА] - СОЗДАТЬ СВОЮ (ФАЙЛ .TXT)")
+    println("ТЕМА ПРОВЕРИТЬ ИМЯ - ПРОВЕРИТЬ ФАЙЛ ТЕМЫ")
+    println("ТЕМА ПАПКА       - ГДЕ ЛЕЖАТ ТЕМЫ: " .. themes.DIR)
+    return
+  end
+  if sub == "папка" or sub == "dir" then println(themes.DIR) return end
+  if sub == "новая" or sub == "new" then
+    if not a[2] then println("ФОРМАТ: ТЕМА НОВАЯ ИМЯ [ОСНОВА]") return end
+    local id, e = themes.create(a[2], a[3] or ui.theme)
+    if not id then println("?" .. tostring(e)) return end
+    println("СОЗДАНО: " .. themes.path(id))
+    println("ПРАВКА: РЕД " .. themes.path(id))
+    println("ПРИМЕНИТЬ: ТЕМА " .. id)
+    return
+  end
+  if sub == "проверить" or sub == "check" then
+    local id = a[2] or ui.theme
+    if not themes.isFile(id) and not themes.isBuiltin(id) then println("?ТЕМА НЕ НАЙДЕНА") return end
+    themes.reload()
+    local t, w = themes.get(id)
+    println("ТЕМА: " .. id .. " (" .. tostring(t.title) .. ")")
+    for _, r in ipairs(themes.ROLES) do
+      println(string.format("  %-7s %s", r, themes.hex(t[r])))
+    end
+    local au = themes.audit(t)
+    for _, x in ipairs(w) do println("? " .. x) end
+    for _, x in ipairs(au) do println("! " .. x) end
+    if #w == 0 and #au == 0 then println("ОШИБОК НЕТ. ТЕМА ЧИТАЕМА.") end
+    return
+  end
+  local themes_ = themes.list()
+  local id
+  for _, n in ipairs(themes_) do
+    if n == a[1] or unicode.lower(n) == sub then id = n break end
+  end
+  if not id then println("?ТЕМА НЕ НАЙДЕНА. СПИСОК: ТЕМА") return end
+  themes.reload()
+  ui.setTheme(id)
+  sys.cfg.theme = id
+  sys.saveConfig()
+  if not ui.pal then term.clear() end
+  println("ТЕМА ПРИМЕНЕНА: " .. id)
+end
+
+-- ------------------------------------------------------------
+--  Загрузка программ: wget и pastebin (как в OpenOS)
+-- ------------------------------------------------------------
+local function download(url, name, force)
+  if not sys.net.available() then println("?НЕТ ИНТЕРНЕТ-КАРТЫ") return end
+  local p = vfs.norm(name, shell.cwd)
+  if vfs.exists(p) and not force then println("?ФАЙЛ УЖЕ ЕСТЬ: " .. p .. " (КЛЮЧ -F ПЕРЕЗАПИШЕТ)") return end
+  println("ЗАГРУЗКА " .. url)
+  local data, err = sys.net.get(url)
+  if not data then println("?" .. tostring(err)) return end
+  local ok, e = vfs.write(p, data)
+  if ok then println(string.format("СОХРАНЕНО: %s (%d БАЙТ)", p, #data))
+  else println("?" .. tostring(e)) end
+end
+
+cmds["wget"] = function(a)
+  local args, opts = require("openos").parse(table.unpack(a))
+  if not args[1] then println("ФОРМАТ: WGET [-F] URL [ФАЙЛ]") return end
+  local name = args[2] or args[1]:match("([^/?]+)[^/]*$") or "index.html"
+  download(args[1], name, opts.f)
+end
+
+cmds["pastebin"] = function(a)
+  local args, opts = require("openos").parse(table.unpack(a))
+  local sub = args[1]
+  if sub == "get" and args[2] then
+    download("https://pastebin.com/raw/" .. args[2], args[3] or args[2], opts.f)
+  elseif sub == "run" and args[2] then
+    local tmp = "/tmp/pastebin_" .. args[2]
+    local data, err = sys.net.get("https://pastebin.com/raw/" .. args[2])
+    if not data then println("?" .. tostring(err)) return end
+    vfs.write(tmp, data)
+    local rest = {}
+    for i = 3, #args do rest[#rest + 1] = args[i] end
+    shell.runfile(tmp, rest)
+  else
+    println("ФОРМАТ: PASTEBIN GET КОД [ФАЙЛ]  ИЛИ  PASTEBIN RUN КОД [АРГУМЕНТЫ]")
+  end
+end
+
 -- английские псевдонимы
 local alias = {
   help = "помощь", ["?"] = "помощь", dir = "дир", ls = "дир", cd = "кд",
@@ -316,7 +443,7 @@ local alias = {
   disks = "диски", devices = "устр", install = "установить", mkmedia = "носитель",
   update = "обновить", time = "время", uptime = "работа", beep = "гудок", ver = "верс",
   exit = "выход", fm = "выход", files = "выход", reboot = "перезагрузка",
-  shutdown = "выкл", off = "выкл",
+  shutdown = "выкл", off = "выкл", theme = "тема", themes = "тема",
 }
 for k, v in pairs(alias) do cmds[k] = cmds[v] end
 
@@ -342,7 +469,8 @@ end
 local function exec(line)
   local args = parse(line)
   if #args == 0 then return end
-  local name = unicode.lower(table.remove(args, 1))
+  local rawname = table.remove(args, 1)
+  local name = unicode.lower(rawname)
   local f = cmds[name]
   if f then
     local ok, e = pcall(f, args)
@@ -353,8 +481,13 @@ local function exec(line)
   for _, p in ipairs({ vfs.norm(name, shell.cwd), vfs.norm(name .. ".lua", shell.cwd), "/bin/" .. name .. ".lua" }) do
     if vfs.exists(p) and not vfs.isDir(p) then shell.runfile(p, args) return end
   end
+  -- программы OpenOS: поиск по PATH (/bin:/usr/bin:/home/bin:.) и на подключённых дисках
+  local o = shell.compat()
+  local p = o and o.findProgram(rawname)
+  if p then shell.runfile(p, args) return end
   println("?НЕИЗВЕСТНАЯ КОМАНДА ИЛИ ФАЙЛ")
 end
+shell.execLine = exec
 
 -- ------------------------------------------------------------
 --  Главный цикл терминала

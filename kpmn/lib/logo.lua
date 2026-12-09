@@ -14,7 +14,7 @@ function logo.draw(x0, y0, N)
   local c = (N - 1) / 2
   local Rs = c * 0.62
   local Rw = c * 0.88
-  local cmap = { R = ui.BG, W = ui.FG, G = ui.ACC, K = ui.INK }
+  local cmap = { R = ui.BG, W = ui.FG, G = ui.LAUREL, K = ui.INK }
 
   local function pix(px, py)
     if px < 0 or py < 0 or px >= N or py >= N then return "R" end

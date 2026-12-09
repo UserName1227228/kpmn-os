@@ -16,7 +16,7 @@ local settings = {}
 -- ------------------------------------------------------------
 function settings.about()
   local N = 15
-  local w, h = 62, 14
+  local w, h = 62, 15
   if ui.W < 66 then w = ui.W - 2 end
   local x, y = ui.place(w, h)
   ui.window(x, y, w, h, "О системе")
@@ -32,6 +32,7 @@ function settings.about()
     { "Видеорежим: " .. ui.W .. "x" .. ui.H .. ", " .. sys.tier(ui.depth) .. " ур.", ui.FG },
     { "ОЗУ: " .. floor(computer.totalMemory() / 1024) .. "К, своб. " .. floor(computer.freeMemory() / 1024) .. "К", ui.FG },
     { "Диск: " .. floor(used / 1024) .. "К из " .. floor(total / 1024) .. "К", ui.FG },
+    { "OpenOS: " .. (sys.cfg.compat == false and "выкл" or "совместимо"), ui.FG },
     { "Репо: " .. sys.cfg.repo, ui.DIM },
   }
   for i, l in ipairs(lines) do
@@ -70,13 +71,166 @@ function settings.help()
 end
 
 -- ------------------------------------------------------------
+--  Темы оформления: выбор с предпросмотром, создание и правка
+--  своих тем (файлы .txt в /kpmn/themes).
+--  Возвращает имя выбранной темы или nil (отмена).
+--  repaint - функция перерисовки того, что под окном.
+-- ------------------------------------------------------------
+function settings.themes(current, repaint)
+  local T = require("themes")
+  local orig = current or ui.theme
+  local list = T.list()
+  local sel, top = 1, 1
+  for i, id in ipairs(list) do if id == orig then sel = i end end
+
+  local vis = math.min(math.max(#list, 4), math.max(4, ui.H - 12))
+  local w = math.min(66, ui.W - 2)
+  local h = vis + 7
+  local x, y = ui.place(w, h)
+
+  local function bg()
+    if repaint then repaint()
+    else ui.fill(1, 1, ui.W, ui.H, " ", ui.FG, ui.BG) end
+  end
+
+  local function status()
+    local id = list[sel]
+    local t, warns = T.get(id)
+    local where = T.isFile(id) and T.path(id) or "встроенная тема"
+    local note
+    if #warns > 0 then note = "Ошибка в файле: " .. warns[1]
+    else
+      local au = T.audit(t)
+      note = (#au > 0) and au[1] or "Читаемость: хорошая"
+    end
+    return where, note
+  end
+
+  local function drawAll()
+    ui.window(x, y, w, h, "Темы оформления")
+    if sel < top then top = sel end
+    if sel > top + vis - 1 then top = sel - vis + 1 end
+    for r = 1, vis do
+      local i = top + r - 1
+      local row = y + 1 + r
+      local id = list[i]
+      if id then
+        local t, warns = T.get(id)
+        local mark = (id == orig) and "●" or " "
+        local kind = T.isFile(id) and "файл" or "встр."
+        local flag = (#warns > 0) and "!" or " "
+        local name = ui.pad(" " .. mark .. " " .. tostring(t.title or id), w - 4 - 8)
+        local line = name .. ui.pad(kind, 5) .. flag .. "  "
+        if i == sel then ui.set(x + 2, row, usub(line, 1, w - 4), ui.INK, ui.FG)
+        else ui.set(x + 2, row, usub(line, 1, w - 4), ui.FG, ui.INK) end
+      else
+        ui.set(x + 2, row, string.rep(" ", w - 4), ui.FG, ui.INK)
+      end
+    end
+    local where, note = status()
+    ui.set(x + 2, y + vis + 2, usub(ui.pad(where, w - 4), 1, w - 4), ui.DIM, ui.INK)
+    ui.set(x + 2, y + vis + 3, usub(ui.pad(note, w - 4), 1, w - 4), ui.ACC, ui.INK)
+    ui.set(x + 2, y + vis + 4, usub(ui.pad("Enter выбрать  Esc отмена  N новая  E править  Del удалить", w - 4), 1, w - 4), ui.DIM, ui.INK)
+  end
+
+  local function preview()
+    ui.setTheme(list[sel])
+    if not ui.pal then bg() end
+  end
+
+  local function reselect(id)
+    list = T.list()
+    for i, n in ipairs(list) do if n == id then sel = i end end
+    if sel > #list then sel = #list end
+  end
+
+  local function edit(id)
+    require("apps.editor").open(T.path(id))
+    T.reload()
+    reselect(id)
+    ui.setTheme(id)
+    bg()
+    local _, warns = T.get(id)
+    if #warns > 0 then
+      local n = math.min(#warns, 4)
+      local msg = {}
+      for i = 1, n do msg[i] = warns[i] end
+      ui.message("Замечания к теме «" .. id .. "»", table.concat(msg, "\n"))
+    end
+  end
+
+  preview()
+  drawAll()
+  while true do
+    local ev = ui.pull()
+    if ev then
+      local moved, done, cancel = false, false, false
+      if ev.t == "key" then
+        local ch = ui.keychar(ev)
+        if ev.code == 200 then sel = (sel - 2) % #list + 1 moved = true
+        elseif ev.code == 208 then sel = sel % #list + 1 moved = true
+        elseif ev.code == 201 then sel = math.max(1, sel - vis) moved = true
+        elseif ev.code == 209 then sel = math.min(#list, sel + vis) moved = true
+        elseif ev.code == 199 then sel = 1 moved = true
+        elseif ev.code == 207 then sel = #list moved = true
+        elseif ev.code == 1 then cancel = true
+        elseif ui.isEnter(ev) then done = true
+        elseif ch == "n" or ch == "т" then
+          local name = ui.input("Новая тема", "Имя файла темы (без .txt)", "", 30)
+          if name then
+            local id, err = T.create(name, list[sel])
+            if id then edit(id) else ui.message("Ошибка", tostring(err)) end
+          end
+          bg() drawAll()
+        elseif ch == "e" or ch == "у" or ev.code == 62 then
+          local id = list[sel]
+          if T.isFile(id) then edit(id)
+          else ui.message("Встроенная тема", "Её нельзя править. Нажмите N: будет создана копия, которую можно изменить.") end
+          bg() drawAll()
+        elseif ev.code == 211 then
+          local id = list[sel]
+          if not T.isFile(id) then
+            ui.message("Удаление", "Встроенную тему удалить нельзя.")
+          elseif id == orig then
+            ui.message("Удаление", "Эта тема сейчас применена. Сначала выберите другую.")
+          elseif ui.confirm("Удаление темы", "Удалить файл темы «" .. id .. "»?", false) then
+            T.delete(id)
+            reselect(orig)
+          end
+          bg() drawAll()
+        end
+      elseif ev.t == "touch" then
+        if ev.x >= x + 2 and ev.x < x + w - 2 then
+          local i = top + (ev.y - (y + 2))
+          if ev.y >= y + 2 and ev.y <= y + 1 + vis and list[i] then
+            if i == sel then done = true else sel = i moved = true end
+          end
+        end
+      elseif ev.t == "scroll" then
+        sel = math.max(1, math.min(#list, sel - (ev.dir or 0)))
+        moved = true
+      end
+      if done then return list[sel] end
+      if cancel then
+        ui.setTheme(orig)
+        bg()
+        return nil
+      end
+      if moved then preview() end
+      drawAll()
+    end
+  end
+end
+
+-- ------------------------------------------------------------
 --  Конфигурация (как "Configuration" в RedOS)
 --  Возвращает true, если настройки сохранены
 -- ------------------------------------------------------------
-function settings.config()
+function settings.config(repaint)
   local c = {}
   for k, v in pairs(sys.cfg) do c[k] = v end
 
+  local x, y, w, h
   local function yn(b) return b and "Вкл" or "Выкл" end
   local rows = {
     { "Запоминать последнюю папку", function() return yn(c.remember) end, function() c.remember = not c.remember end },
@@ -84,10 +238,12 @@ function settings.config()
     { "Режим «всегда уверен»", function() return yn(c.sure) end, function() c.sure = not c.sure end },
     { "Быстрая загрузка", function() return yn(c.fast) end, function() c.fast = not c.fast end },
     { "Тема оформления", function() return ui.themeTitle(c.theme) end, function()
-        local idx = 1
-        for i, n in ipairs(ui.themeList) do if n == c.theme then idx = i end end
-        c.theme = ui.themeList[idx % #ui.themeList + 1]
+        local id = settings.themes(c.theme, repaint)
+        if id then c.theme = id end
+        if repaint then repaint() end
+        ui.shadow(x, y, w, h)
       end },
+    { "Совместимость с OpenOS", function() return yn(c.compat ~= false) end, function() c.compat = not (c.compat ~= false) end },
     { "Запуск системы", function() return c.start == "shell" and "Терминал" or "Рабочий стол" end, function()
         c.start = (c.start == "shell") and "desktop" or "shell"
       end },
@@ -103,9 +259,9 @@ function settings.config()
   }
   local nrows = #rows
   local total = nrows + 2 -- + "сохранить" + "выйти"
-  local w = math.min(64, ui.W - 2)
-  local h = nrows + 6
-  local x, y = ui.place(w, h)
+  w = math.min(64, ui.W - 2)
+  h = nrows + 6
+  x, y = ui.place(w, h)
   local sel = 1
   local function drawAll()
     ui.window(x, y, w, h, "Конфигурация", false)
@@ -130,7 +286,9 @@ function settings.config()
       if ev.t == "key" then
         if ev.code == 200 then sel = (sel - 2) % total + 1
         elseif ev.code == 208 or ev.code == 15 then sel = sel % total + 1
-        elseif ev.code == 1 then return false
+        elseif ev.code == 1 then
+          if ui.theme ~= sys.cfg.theme then ui.setTheme(sys.cfg.theme) end
+          return false
         elseif ui.isEnter(ev) or ev.ch == 32 then act = sel end
       elseif ev.t == "touch" then
         if ev.x >= x + 2 and ev.x < x + w - 2 then
@@ -152,6 +310,7 @@ function settings.config()
           if not ok then ui.message("Ошибка", "Не удалось сохранить настройки: " .. tostring(err)) end
           return true
         else
+          if ui.theme ~= sys.cfg.theme then ui.setTheme(sys.cfg.theme) end
           return false
         end
       else

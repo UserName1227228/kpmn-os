@@ -485,8 +485,15 @@ local menus = {
   { -- 3 Настройки
     { "О системе", settings.about },
     { "Конфигурация", function()
-        if settings.config() then
+        if settings.config(redraw) then
           load()
+        end
+      end },
+    { "Темы оформления", function()
+        local id = settings.themes(sys.cfg.theme, redraw)
+        if id and id ~= sys.cfg.theme then
+          sys.cfg.theme = id
+          sys.saveConfig()
         end
       end },
     { "Справка", settings.help },

@@ -1,4 +1,4 @@
-# KPMN-OS 2.0 - список файлов для установки и обновления
+# KPMN-OS 2.1 - список файлов для установки и обновления
 # Одна строка = один путь от корня репозитория.
 init.lua
 kpmn/boot.lua
@@ -7,8 +7,16 @@ kpmn/lib/ui.lua
 kpmn/lib/sys.lua
 kpmn/lib/term.lua
 kpmn/lib/logo.lua
+kpmn/lib/themes.lua
+kpmn/lib/openos.lua
 kpmn/apps/desktop.lua
 kpmn/apps/editor.lua
 kpmn/apps/shell.lua
 kpmn/apps/settings.lua
 kpmn/apps/installer.lua
+kpmn/themes/_template.txt
+kpmn/themes/amber.txt
+kpmn/themes/dark.txt
+kpmn/themes/kpmn-classic.txt
+kpmn/themes/light.txt
+kpmn/themes/norton.txt

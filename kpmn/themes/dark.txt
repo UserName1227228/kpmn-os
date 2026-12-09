@@ -1,0 +1,8 @@
+название = Тёмная
+bg = #1E2128
+fg = #E8EAED
+acc = #4FC3F7
+ink = #12141A
+dim = #8D96A3
+shade = #0A0B0F
+laurel = #66BB6A

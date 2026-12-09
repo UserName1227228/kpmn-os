@@ -17,11 +17,23 @@ term.history = {}
 local function fg(c) ui.sf(c) end
 local function bg(c) ui.sb(c) end
 
-function term.size() return W, H end
+-- программы (в т.ч. из OpenOS) могут менять разрешение: подстраиваемся
+local function sync()
+  local w, h = gpu.getResolution()
+  if w ~= W or h ~= H then
+    W, H = w, h
+    if cx > W then cx = W end
+    if cy > H then cy = H end
+  end
+end
+term.sync = sync
+
+function term.size() sync() return W, H end
 function term.pos() return cx, cy end
 function term.setPos(x, y) cx, cy = x, y end
 
 function term.clear()
+  sync()
   bg(ui.BG) fg(ui.FG)
   gpu.fill(1, 1, W, H, " ")
   cx, cy = 1, 1
@@ -41,6 +53,7 @@ end
 local newline = term.newline
 
 function term.put(s)
+  sync()
   s = tostring(s):gsub("\r", ""):gsub("\t", "    ")
   local first = true
   for line in (s .. "\n"):gmatch("(.-)\n") do
@@ -106,8 +119,12 @@ function term.paged(lines)
 end
 
 -- ввод строки: история, стрелки, Home/End, вставка, мигающий курсор
-function term.readline(prompt)
-  local history = term.history
+-- opts: history (таблица), pw (символ вместо вводимых), hint(строка, позиция) -> список
+function term.readline(prompt, opts)
+  opts = opts or {}
+  sync()
+  local history = opts.history or term.history
+  local pw = opts.pw
   fg(ui.ACC) put(prompt or "") fg(ui.FG)
   local sx, sy = cx, cy
   local buf, pos, hist, lastlen = "", 0, #history + 1, 0
@@ -116,7 +133,8 @@ function term.readline(prompt)
     local before = scrolled
     cx, cy = sx, sy
     local pad = math.max(0, lastlen - ulen(buf)) + 1
-    put(buf .. string.rep(" ", pad))
+    local shown = pw and string.rep(pw, ulen(buf)) or buf
+    put(shown .. string.rep(" ", pad))
     sy = sy - (scrolled - before)
     lastlen = ulen(buf)
   end
@@ -153,7 +171,7 @@ function term.readline(prompt)
           cx, cy = off % W + 1, sy + floor(off / W)
           if cy > H then cy = H end
           newline()
-          if buf ~= "" and buf ~= history[#history] then history[#history + 1] = buf end
+          if buf ~= "" and not pw and buf ~= history[#history] then history[#history + 1] = buf end
           return buf
         elseif code == 14 then
           if pos > 0 then buf = usub(buf, 1, pos - 1) .. usub(buf, pos + 1) pos = pos - 1 end
@@ -170,6 +188,13 @@ function term.readline(prompt)
         elseif code == 208 then
           if hist < #history then hist = hist + 1 buf = history[hist] pos = ulen(buf)
           elseif hist == #history then hist = #history + 1 buf = "" pos = 0 end
+        elseif ch == 9 and opts.hint then
+          local ok, list = pcall(opts.hint, buf, pos + 1)
+          if ok and type(list) == "table" and #list > 0 then
+            local first = tostring(list[1])
+            buf = first
+            pos = ulen(buf)
+          end
         elseif ch == 3 then
           buf, pos = "", 0
         elseif ch and ch >= 32 and ch ~= 127 then
