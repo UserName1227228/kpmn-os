@@ -499,6 +499,8 @@ local menus = {
     { "Справка", settings.help },
     { "-" },
     { "Обновить с GitHub", settings.update },
+    { "Что нового", settings.changelog },
+    { "Откат на прошлую версию", settings.rollback },
   },
   { -- 4 Система
     { "Выключить", function() powerAction(false) end },
@@ -507,6 +509,7 @@ local menus = {
     { "-" },
     { "Установить на диск", function() installer.install(false) end },
     { "Создать носитель", function() installer.install(true) end },
+    { "Обновить систему на диске", function() installer.upgrade() end },
   },
 }
 

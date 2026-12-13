@@ -10,7 +10,7 @@ local floor = math.floor
 
 local installer = {}
 local MARK = "/.installed"
-local SKIP = { [MARK] = true, ["/kpmn/config.cfg"] = true }
+local SKIP = { [MARK] = true, ["/kpmn/config.cfg"] = true, ["/kpmn/.booting"] = true, ["/kpmn.bak/"] = true }
 
 local bootAddr = sys.bootAddress
 local bootFs = sys.bootProxy
@@ -34,7 +34,7 @@ local function treesize(p, path)
   for _, n in ipairs(p.list(path) or {}) do
     local full = path .. n
     if n:sub(-1) == "/" then
-      total = total + treesize(p, full)
+      if not SKIP[full] then total = total + treesize(p, full) end
     elseif not SKIP[full] then
       total = total + p.size(full)
     end
@@ -51,7 +51,9 @@ end
 local function copytree(src, dst, path, cb)
   for _, n in ipairs(src.list(path) or {}) do
     local full = path .. n
-    if n:sub(-1) == "/" then
+    if SKIP[full] then
+      -- пропускаем (резервная копия обновления)
+    elseif n:sub(-1) == "/" then
       dst.makeDirectory(full)
       copytree(src, dst, full, cb)
     elseif not SKIP[full] then
@@ -129,6 +131,80 @@ function installer.install(media)
   pcall(computer.setBootAddress, chosen.address)
   ui.message("Готово", "Установка завершена. Извлеките установочный носитель. Нажмите OK для перезагрузки.")
   computer.shutdown(true)
+  return true
+end
+
+-- обновить KPMN-OS на другом диске, не стирая его: заменяются только
+-- системные файлы (init.lua, /kpmn), настройки и файлы пользователя целы
+function installer.upgrade()
+  local list = {}
+  for _, p in ipairs(targets()) do
+    if p.exists(MARK) then list[#list + 1] = p end
+  end
+  if #list == 0 then
+    ui.message("Обновление диска", "Не найден диск с установленной KPMN-OS. Для чистой установки выберите «Установить на диск».")
+    return false
+  end
+  local chosen = list[1]
+  if #list > 1 then
+    local opts = {}
+    for i, p in ipairs(list) do
+      local ok, lbl = pcall(p.getLabel)
+      opts[i] = string.format("%s  %s  %dК", p.address:sub(1, 8), ui.pad((ok and lbl) or "-", 10),
+        floor(p.spaceTotal() / 1024))
+    end
+    local idx = ui.choice("Обновление диска", "Выберите диск:", opts)
+    if not idx then return false end
+    chosen = list[idx]
+  end
+  local tv = ""
+  local hv = chosen.open("/kpmn/version.txt", "r")
+  if hv then
+    tv = ((chosen.read(hv, 64) or ""):match("^%s*(.-)%s*$")) or ""
+    chosen.close(hv)
+  end
+  local text = "Системные файлы на диске " .. chosen.address:sub(1, 8) .. " (версия " .. (tv ~= "" and tv or "?") ..
+    ") будут заменены файлами этого диска (версия " .. sys.version() .. "). Ваши файлы и настройки останутся. Продолжить?"
+  if tv ~= "" and sys.cmpVersion(sys.version(), tv) < 0 then
+    text = "ВНИМАНИЕ: на том диске версия НОВЕЕ! " .. text
+  end
+  if not ui.confirm("Обновление диска", text, false) then return false end
+
+  local total = math.max(1, treesize(bootFs, "/kpmn/") + bootFs.size("/init.lua"))
+  local free = chosen.spaceTotal() - chosen.spaceUsed() + treesize(chosen, "/kpmn/")
+  if total > free then
+    ui.message("Ошибка", "На выбранном диске недостаточно места.")
+    return false
+  end
+  ui.progress("Обновление диска", "Подготовка...", 0)
+  -- убираем только системные папки, чтобы не оставалось устаревших файлов
+  for _, n in ipairs({ "/kpmn/lib", "/kpmn/apps", "/kpmn/boot.lua", "/kpmn/version.txt", "/kpmn/changelog.txt" }) do
+    chosen.remove(n)
+  end
+  chosen.makeDirectory("/kpmn")
+  local done = 0
+  local ok, err = pcall(function()
+    copytree(bootFs, chosen, "/kpmn/", function(full, size)
+      done = done + size
+      ui.progress("Обновление диска", full, math.min(0.95, done / total))
+    end)
+    -- init.lua последним
+    local hs = bootFs.open("/init.lua", "r")
+    local hd = chosen.open("/init.lua", "w")
+    if not hs or not hd then error("не удалось скопировать /init.lua", 0) end
+    while true do
+      local d = bootFs.read(hs, 2048)
+      if not d then break end
+      if not chosen.write(hd, d) then error("ошибка записи (нет места?)", 0) end
+    end
+    bootFs.close(hs)
+    chosen.close(hd)
+  end)
+  if not ok then
+    ui.message("Ошибка обновления", tostring(err) .. "\nДиск мог остаться в неполном состоянии: выполните «Установить на диск».")
+    return false
+  end
+  ui.message("Готово", "Диск " .. chosen.address:sub(1, 8) .. " обновлён до версии " .. sys.version() .. ".")
   return true
 end
 

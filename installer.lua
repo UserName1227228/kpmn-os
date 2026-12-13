@@ -63,7 +63,7 @@ if not manifest then print("ОШИБКА: " .. tostring(err)) return end
 local list = {}
 for line in manifest:gmatch("[^\r\n]+") do
   line = line:match("^%s*(.-)%s*$")
-  if line ~= "" and line:sub(1, 1) ~= "#" then list[#list + 1] = line end
+  if line ~= "" and line:sub(1, 1) ~= "#" and line:sub(1, 1) ~= "-" then list[#list + 1] = line end
 end
 print("файлов: " .. #list)
 

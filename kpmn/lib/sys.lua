@@ -402,13 +402,16 @@ end
 function sys.fetchManifest()
   local data, err = net.get(sys.baseUrl() .. "manifest.txt")
   if not data then return nil, err end
-  local list = {}
+  local list, del = {}, {}
   for line in data:gmatch("[^\r\n]+") do
     line = line:match("^%s*(.-)%s*$")
-    if line ~= "" and line:sub(1, 1) ~= "#" then list[#list + 1] = line end
+    if line ~= "" and line:sub(1, 1) ~= "#" then
+      if line:sub(1, 1) == "-" then del[#del + 1] = line:sub(2):match("^%s*(.-)%s*$")
+      else list[#list + 1] = line end
+    end
   end
   if #list == 0 then return nil, "манифест пуст" end
-  return list
+  return list, del
 end
 
 function sys.remoteVersion()
@@ -417,32 +420,179 @@ function sys.remoteVersion()
   return (v:match("^%s*(.-)%s*$"))
 end
 
--- cb(доля, подпись). Возвращает true или nil, ошибка
+-- сравнение версий вида 2.10.1: -1 (a старше), 0, 1 (a новее)
+function sys.cmpVersion(a, b)
+  local function parts(v)
+    local t = {}
+    for n in tostring(v):gmatch("%d+") do t[#t + 1] = tonumber(n) end
+    return t
+  end
+  local x, y = parts(a), parts(b)
+  for i = 1, math.max(#x, #y) do
+    local p, q = x[i] or 0, y[i] or 0
+    if p ~= q then return p < q and -1 or 1 end
+  end
+  return 0
+end
+
+-- ------------------------------------------------------------
+--  Безопасное обновление: файлы скачиваются и проверяются заранее,
+--  перед заменой делается копия изменяемых файлов в /kpmn.bak,
+--  при любой ошибке всё возвращается обратно. Метка /kpmn.bak/.pending
+--  живёт, пока идёт замена: если питание пропало, init.lua сам
+--  откатит систему при следующей загрузке.
+-- ------------------------------------------------------------
+local BAK = "/kpmn.bak"
+sys.BAK = BAK
+
+-- в манифесте разрешены только init.lua и файлы внутри kpmn/
+local function okPath(rel)
+  if type(rel) ~= "string" or rel == "" then return false end
+  if rel:find("..", 1, true) or rel:find("\\", 1, true) or rel:sub(1, 1) == "/" then return false end
+  return rel == "init.lua" or (rel:sub(1, 5) == "kpmn/" and #rel > 5)
+end
+
+local function okDelete(rel)
+  return okPath(rel) and rel ~= "init.lua" and rel ~= "kpmn/config.cfg"
+end
+
+function sys.bootOk() pcall(vfs.remove, "/kpmn/.booting") end
+
+function sys.hasBackup() return vfs.exists(BAK .. "/.meta") end
+
+function sys.backupVersion()
+  local m = vfs.read(BAK .. "/.meta")
+  return m and m:match("version=([^\r\n]+)") or nil
+end
+
+local function walk(dir, rel, out)
+  for _, n in ipairs(vfs.list(dir) or {}) do
+    local name = n:gsub("/$", "")
+    local r = (rel == "") and name or (rel .. "/" .. name)
+    if n:sub(-1) == "/" then walk(dir .. "/" .. name, r, out)
+    elseif not (rel == "" and name:sub(1, 1) == ".") then out[#out + 1] = r end
+  end
+end
+
+-- вернуть файлы из /kpmn.bak и убрать файлы, добавленные обновлением
+function sys.rollback()
+  if not sys.hasBackup() then return nil, "резервной копии нет" end
+  local files = {}
+  walk(BAK, "", files)
+  for _, r in ipairs(files) do
+    local dst = "/" .. r
+    vfs.mkdirs(vfs.dirname(dst))
+    local ok, e = vfs.copyFile(BAK .. "/" .. r, dst)
+    if not ok then return nil, r .. ": " .. tostring(e) end
+  end
+  for rel in (vfs.read(BAK .. "/.added") or ""):gmatch("[^\r\n]+") do
+    if okPath(rel) then vfs.remove("/" .. rel) end
+  end
+  vfs.remove(BAK .. "/.pending")
+  return true
+end
+
+-- cb(доля, подпись). Возвращает таблицу {changed, removed, from, to}
+-- либо nil, ошибка (в этом случае система возвращена в прежнее состояние)
 function sys.update(cb)
   cb = cb or function() end
   cb(0, "манифест")
-  local list, err = sys.fetchManifest()
-  if not list then return nil, err end
+  local list, del = sys.fetchManifest()
+  if not list then return nil, del end
+  for _, rel in ipairs(list) do
+    if not okPath(rel) then return nil, "небезопасный путь в манифесте: " .. tostring(rel) end
+  end
+
+  local oldVersion = sys.version()
   local staged = {}
   local function cleanup()
-    for _, p in ipairs(staged) do vfs.remove(p .. ".new") end
+    for _, s in ipairs(staged) do vfs.remove(s.dst .. ".new") end
   end
+
+  -- 1. скачиваем и проверяем; в .new кладём только изменившиеся файлы
   for i, rel in ipairs(list) do
-    cb((i - 1) / #list, rel)
+    cb((i - 1) / #list * 0.8, rel)
     local data, e = net.get(sys.baseUrl() .. rel)
     if not data then cleanup() return nil, rel .. ": " .. tostring(e) end
+    if #data == 0 then cleanup() return nil, rel .. ": пустой файл" end
+    if rel:match("%.lua$") then
+      local f, le = load(data, "=" .. rel, "t", {})
+      if not f then cleanup() return nil, rel .. ": ошибка в файле: " .. tostring(le) end
+    end
     local dst = vfs.norm("/" .. rel)
-    vfs.mkdirs(vfs.dirname(dst))
-    local ok, we = vfs.write(dst .. ".new", data)
-    if not ok then cleanup() return nil, rel .. ": " .. tostring(we) end
-    staged[#staged + 1] = dst
+    local old = vfs.exists(dst) and vfs.read(dst) or nil
+    if old ~= data then
+      vfs.mkdirs(vfs.dirname(dst))
+      local entry = { rel = rel, dst = dst, existed = old ~= nil }
+      staged[#staged + 1] = entry
+      local ok, we = vfs.write(dst .. ".new", data)
+      if not ok then cleanup() return nil, rel .. ": " .. tostring(we) end
+    end
+    data, old = nil, nil
+    collectgarbage()
   end
-  cb(1, "применяю")
-  for _, dst in ipairs(staged) do
-    vfs.remove(dst)
-    vfs.rename(dst .. ".new", dst)
+
+  local removes = {}
+  for _, rel in ipairs(del) do
+    if okDelete(rel) and vfs.exists("/" .. rel) then removes[#removes + 1] = rel end
   end
-  return true
+  if #staged == 0 and #removes == 0 then
+    return { changed = 0, removed = 0, from = oldVersion, to = oldVersion }
+  end
+
+  -- 2. резервная копия того, что будет изменено или удалено
+  cb(0.8, "резервная копия")
+  vfs.remove(BAK)
+  vfs.mkdirs(BAK)
+  local added, ok, err = {}, true, nil
+  local function backup(rel)
+    vfs.mkdirs(vfs.dirname(BAK .. "/" .. rel))
+    local o, e = vfs.copyFile("/" .. rel, BAK .. "/" .. rel)
+    if not o then ok, err = false, rel .. ": " .. tostring(e) end
+  end
+  for _, s in ipairs(staged) do
+    if s.existed then backup(s.rel) else added[#added + 1] = s.rel end
+    if not ok then break end
+  end
+  if ok then
+    for _, rel in ipairs(removes) do backup(rel) if not ok then break end end
+  end
+  if ok then
+    local w1 = vfs.write(BAK .. "/.meta", "version=" .. oldVersion .. "\n")
+    local w2 = vfs.write(BAK .. "/.added", table.concat(added, "\n") .. "\n")
+    local w3 = vfs.write(BAK .. "/.pending", "1\n")
+    if not (w1 and w2 and w3) then ok, err = false, "не записать служебные файлы копии" end
+  end
+  if not ok then
+    cleanup()
+    vfs.remove(BAK)
+    return nil, "не удалось сделать резервную копию (мало места?): " .. tostring(err)
+  end
+
+  -- 3. замена; init.lua - последним
+  cb(0.85, "применяю")
+  table.sort(staged, function(a, b)
+    local ai, bi = a.rel == "init.lua", b.rel == "init.lua"
+    if ai ~= bi then return bi end
+    return a.rel < b.rel
+  end)
+  local function fail(msg)
+    sys.rollback()
+    cleanup()
+    return nil, msg .. " (файлы возвращены в прежнее состояние)"
+  end
+  for _, s in ipairs(staged) do
+    if not vfs.rename(s.dst .. ".new", s.dst) then
+      vfs.remove(s.dst)
+      if not vfs.rename(s.dst .. ".new", s.dst) then
+        return fail(s.rel .. ": не удалось заменить файл")
+      end
+    end
+  end
+  for _, rel in ipairs(removes) do vfs.remove("/" .. rel) end
+  vfs.remove(BAK .. "/.pending")
+  cb(1, "готово")
+  return { changed = #staged, removed = #removes, from = oldVersion, to = sys.version() }
 end
 
 -- ------------------------------------------------------------

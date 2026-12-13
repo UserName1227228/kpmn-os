@@ -119,6 +119,9 @@ local helpList = {
   { "УСТАНОВИТЬ", "УСТАНОВИТЬ KPMN-OS НА ДИСК (INSTALL)" },
   { "НОСИТЕЛЬ", "СОЗДАТЬ УСТАНОВОЧНЫЙ ДИСК (MKMEDIA)" },
   { "ОБНОВИТЬ", "ОБНОВИТЬ С GITHUB (UPDATE)" },
+  { "НОВОЕ", "СПИСОК ИЗМЕНЕНИЙ (CHANGELOG)" },
+  { "ОТКАТ", "ВЕРНУТЬ ПРОШЛУЮ ВЕРСИЮ (ROLLBACK)" },
+  { "ОБНОВДИСК", "ОБНОВИТЬ KPMN-OS НА ДРУГОМ ДИСКЕ БЕЗ СТИРАНИЯ (UPGRADE)" },
   { "ТЕМА [ИМЯ]", "ТЕМЫ ОФОРМЛЕНИЯ, СВОИ ТЕМЫ .TXT (THEME)" },
   { "WGET URL [ФАЙЛ]", "СКАЧАТЬ ФАЙЛ ИЗ ИНТЕРНЕТА" },
   { "PASTEBIN GET КОД", "СКАЧАТЬ/ЗАПУСТИТЬ ПРОГРАММУ С PASTEBIN" },
@@ -305,14 +308,41 @@ cmds["обновить"] = function()
   if not sys.net.available() then println("?НЕТ ИНТЕРНЕТ-КАРТЫ") return end
   println("РЕПОЗИТОРИЙ: " .. sys.cfg.repo .. " (" .. sys.cfg.branch .. ")")
   local last = ""
-  local ok, err = sys.update(function(frac, label)
+  local info, err = sys.update(function(frac, label)
     if label ~= last then println(string.format("%3d%%  %s", floor(frac * 100), label)) last = label end
   end)
-  if ok then
-    println("ОБНОВЛЕНИЕ ЗАВЕРШЕНО. ПЕРЕЗАГРУЗИТЕ СИСТЕМУ (ПЕРЕЗАГРУЗКА).")
-  else
+  if not info then
     println("?" .. tostring(err))
+    println("СИСТЕМА НЕ ИЗМЕНЕНА.")
+  elseif info.changed + info.removed == 0 then
+    println("ВСЕ ФАЙЛЫ АКТУАЛЬНЫ.")
+  else
+    println(string.format("ЗАМЕНЕНО ФАЙЛОВ: %d, УДАЛЕНО: %d. ВЕРСИЯ %s -> %s",
+      info.changed, info.removed, tostring(info.from), tostring(info.to)))
+    println("СПИСОК ИЗМЕНЕНИЙ: НОВОЕ.  ВЕРНУТЬ ПРОШЛУЮ ВЕРСИЮ: ОТКАТ.")
+    println("ПЕРЕЗАГРУЗИТЕ СИСТЕМУ (ПЕРЕЗАГРУЗКА).")
   end
+end
+
+cmds["новое"] = function()
+  local d = vfs.read("/kpmn/changelog.txt")
+  if not d then println("?ФАЙЛА СПИСКА ИЗМЕНЕНИЙ НЕТ") return end
+  local out = {}
+  for l in (d:gsub("\r", "") .. "\n"):gmatch("(.-)\n") do out[#out + 1] = l end
+  term.paged(out)
+end
+
+cmds["откат"] = function()
+  if not sys.hasBackup() then println("?РЕЗЕРВНОЙ КОПИИ НЕТ (СОЗДАЁТСЯ ПРИ ОБНОВЛЕНИИ)") return end
+  if not term.confirm("ВЕРНУТЬ ВЕРСИЮ " .. (sys.backupVersion() or "?")) then return end
+  local ok, err = sys.rollback()
+  if ok then println("ГОТОВО. ПЕРЕЗАГРУЗИТЕ СИСТЕМУ (ПЕРЕЗАГРУЗКА).")
+  else println("?" .. tostring(err)) end
+end
+
+cmds["обновдиск"] = function()
+  require("apps.installer").upgrade()
+  term.clear()
 end
 
 cmds["время"] = function() println(os.date("%H:%M:%S")) end
@@ -444,6 +474,7 @@ local alias = {
   update = "обновить", time = "время", uptime = "работа", beep = "гудок", ver = "верс",
   exit = "выход", fm = "выход", files = "выход", reboot = "перезагрузка",
   shutdown = "выкл", off = "выкл", theme = "тема", themes = "тема",
+  changelog = "новое", rollback = "откат", upgrade = "обновдиск",
 }
 for k, v in pairs(alias) do cmds[k] = cmds[v] end
 

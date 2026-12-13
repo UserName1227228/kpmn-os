@@ -321,8 +321,37 @@ function settings.config(repaint)
 end
 
 -- ------------------------------------------------------------
---  Обновление с GitHub
+--  Что нового, откат, обновление с GitHub
 -- ------------------------------------------------------------
+function settings.changelog()
+  if not sys.vfs.exists("/kpmn/changelog.txt") then
+    ui.message("Что нового", "Файл списка изменений не найден.")
+    return false
+  end
+  require("apps.editor").open("/kpmn/changelog.txt", { readonly = true })
+  return true
+end
+
+function settings.rollback()
+  if not sys.hasBackup() then
+    ui.message("Откат", "Резервной копии нет. Она создаётся при каждом обновлении с GitHub.")
+    return false
+  end
+  local v = sys.backupVersion() or "?"
+  if not ui.confirm("Откат", "Вернуть версию " .. v .. "? Файлы системы будут заменены прежними. Настройки и ваши файлы не затрагиваются.", false) then
+    return false
+  end
+  local ok, err = sys.rollback()
+  if not ok then
+    ui.message("Ошибка отката", tostring(err))
+    return false
+  end
+  if ui.confirm("Откат выполнен", "Перезагрузить компьютер сейчас?", true) then
+    sys.shutdown(true)
+  end
+  return true
+end
+
 function settings.update()
   if not sys.net.available() then
     ui.message("Обновление", "Нет интернет-карты. Установите её в компьютер и включите HTTP в конфиге OpenComputers.")
@@ -338,16 +367,33 @@ function settings.update()
     ui.message("Обновление", "Не удалось связаться с GitHub: " .. tostring(err))
     return false
   end
-  local local_ = sys.version()
-  local q = (remote == local_) and ("Версия " .. local_ .. " уже установлена. Всё равно переустановить файлы?")
-    or ("Доступна версия " .. remote .. " (у вас " .. local_ .. "). Обновить?")
-  if not ui.confirm("Обновление", q, remote ~= local_) then return false end
-  local ok, e2 = sys.update(function(frac, label)
+  local mine = sys.version()
+  local cmp = sys.cmpVersion(remote, mine)
+  local q
+  if cmp > 0 then
+    q = "Доступна версия " .. remote .. " (у вас " .. mine .. "). Перед заменой файлов будет создана резервная копия. Обновить?"
+  elseif cmp == 0 then
+    q = "Версия " .. mine .. " уже установлена. Проверить файлы и заменить изменившиеся?"
+  else
+    q = "На GitHub версия " .. remote .. " старше вашей (" .. mine .. "). Всё равно установить?"
+  end
+  if not ui.confirm("Обновление", q, cmp > 0) then return false end
+  local info, e2 = sys.update(function(frac, label)
     ui.progress("Обновление с GitHub", label, frac)
   end)
-  if not ok then
+  if not info then
     ui.message("Ошибка обновления", tostring(e2))
     return false
+  end
+  if info.changed == 0 and info.removed == 0 then
+    ui.message("Обновление", "Все файлы уже актуальны. Ничего не изменено.")
+    return true
+  end
+  ui.message("Обновление завершено", "Заменено файлов: " .. info.changed .. ", удалено: " .. info.removed ..
+    ".\nВерсия " .. tostring(info.from) .. " -> " .. tostring(info.to) ..
+    ".\nПрежняя версия сохранена: «Настройки - Откат на прошлую версию».")
+  if ui.confirm("Что нового", "Показать список изменений?", true) then
+    settings.changelog()
   end
   if ui.confirm("Обновление завершено", "Перезагрузить компьютер сейчас?", true) then
     sys.shutdown(true)

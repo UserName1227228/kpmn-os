@@ -115,6 +115,7 @@ function boot.run()
   end
 
   local desktop = require("apps.desktop")
+  sys.bootOk() -- все модули загружены: загрузка удалась (см. восстановление в init.lua)
   local mode = (cfg.start == "shell") and "shell" or "desktop"
   local dir = nil
   while true do
