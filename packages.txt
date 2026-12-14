@@ -16,3 +16,12 @@ version = 1.0
 desc = Проверка менеджера пакетов: печатает приветствие
 path = packages/hello
 files = hello.lua
+
+[miningPack]
+title = Пакет программ для майнинга
+version = 1.0
+desc = Пакет программ для майнинга, работает с аддоном MyNuke OpenMining
+path = packages/mining
+files = MiningManager.lua
+
+
