@@ -16,10 +16,3 @@ version = 1.0
 desc = Проверка менеджера пакетов: печатает приветствие
 path = packages/hello
 files = hello.lua
-
-[MiningPack]
-title = МайнингПак
-version = 1.0
-desc = Пакет программ для майнинга
-path = packages/mining
-files = MiningManager.lua

@@ -130,7 +130,7 @@ function settings.themes(current, repaint)
     local where, note = status()
     ui.set(x + 2, y + vis + 2, usub(ui.pad(where, w - 4), 1, w - 4), ui.DIM, ui.INK)
     ui.set(x + 2, y + vis + 3, usub(ui.pad(note, w - 4), 1, w - 4), ui.ACC, ui.INK)
-    ui.set(x + 2, y + vis + 4, usub(ui.pad("Enter выбрать  Esc отмена  N новая  E прав.  Del удал.  U ссылка", w - 4), 1, w - 4), ui.DIM, ui.INK)
+    ui.set(x + 2, y + vis + 4, usub(ui.pad("Enter выбрать  [X] отмена  N новая  E прав.  Del удал.  U ссылка", w - 4), 1, w - 4), ui.DIM, ui.INK)
   end
 
   local function preview()

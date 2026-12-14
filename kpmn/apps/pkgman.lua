@@ -57,7 +57,7 @@ function pkgman.open()
     local e = db[p.name]
     local st = not e and "не установлен" or (pkg.needsUpdate(p, db) and ("установлена " .. e.version .. ", есть новее") or "установлен")
     ui.set(x + 2, y + vis + 3, usub(ui.pad(st .. (#warns > 0 and ("   замечаний в списке: " .. #warns) or ""), w - 4), 1, w - 4), ui.ACC, ui.INK)
-    ui.set(x + 2, y + vis + 5, usub(ui.pad("Enter уст./обнов.  R запуск  Del удалить  U обновить все  Esc", w - 4), 1, w - 4), ui.DIM, ui.INK)
+    ui.set(x + 2, y + vis + 5, usub(ui.pad("Enter уст./обнов.  R запуск  Del удалить  U обновить все  [X] выход", w - 4), 1, w - 4), ui.DIM, ui.INK)
   end
   ui.clear()
   ui.shadow(x, y, w, h)

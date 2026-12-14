@@ -7,6 +7,7 @@ local usub, ulen = unicode.sub, unicode.len
 local floor = math.floor
 
 local ui = { W = 80, H = 25, depth = 8, theme = "red" }
+ui.closeZone = nil -- {x, y, w}: кнопка [X] верхнего окна; касание = нажатие Esc (в Minecraft Esc закрывает экран)
 local gpu
 local pal = false
 
@@ -127,6 +128,7 @@ function ui.fill(x, y, w, h, ch, f, b)
 end
 
 function ui.clear()
+  ui.closeZone = nil
   ui.fill(1, 1, ui.W, ui.H, " ", ui.FG, ui.BG)
 end
 
@@ -184,6 +186,10 @@ function ui.pull(timeout)
   if e == nil then return nil end
   if e == "key_down" then return { t = "key", ch = b, code = c }
   elseif e == "touch" or e == "drag" or e == "drop" then
+    local z = ui.closeZone
+    if e == "touch" and z and c == z.y and b >= z.x and b < z.x + z.w then
+      return { t = "key", ch = 0, code = 1, close = true } -- кнопка [X] = Esc
+    end
     return { t = e, x = b, y = c, btn = d }
   elseif e == "scroll" then return { t = "scroll", x = b, y = c, dir = d }
   elseif e == "clipboard" then return { t = "paste", text = b }
@@ -222,16 +228,24 @@ function ui.shadow(x, y, w, h)
 end
 
 -- окно: чёрная подложка, зелёная рамка в стиле RedOS, заголовок в рамке
-function ui.window(x, y, w, h, title, shadow)
+-- closable: рисовать кнопку [X] справа в заголовке (по умолчанию - если есть заголовок).
+-- Касание кнопки приходит из ui.pull как нажатие Esc (в Minecraft настоящий Esc закрывает экран).
+function ui.window(x, y, w, h, title, shadow, closable)
+  if closable == nil then closable = (title ~= nil and title ~= "") end
   if shadow ~= false then ui.shadow(x, y, w, h) end
   ui.fill(x, y, w, h, " ", ui.FG, ui.INK)
   sf(ui.ACC) sb(ui.INK)
-  local top
-  local tx, tt
+  local tt
   if title and title ~= "" then
     tt = " " .. title .. " "
     if ulen(tt) > w - 4 then tt = usub(tt, 1, w - 4) end
-    local left = floor((w - 4 - ulen(tt)) / 2)
+  end
+  -- под кнопку нужно место справа; заголовок центрируется в оставшейся части
+  local canX = closable and w >= 14 and (not tt or w - 8 - ulen(tt) >= 0)
+  local top, tx
+  if tt then
+    local reserve = canX and 4 or 0
+    local left = math.max(0, floor((w - 4 - reserve - ulen(tt)) / 2))
     local right = w - 4 - ulen(tt) - left
     top = "╒" .. string.rep("═", left) .. "╡" .. string.rep(" ", ulen(tt)) .. "╞" .. string.rep("═", right) .. "╕"
     tx = x + 2 + left
@@ -247,6 +261,13 @@ function ui.window(x, y, w, h, title, shadow)
   if tt then
     sf(ui.FG)
     gpu.set(tx, y, tt)
+  end
+  ui.closeZone = nil
+  if canX then
+    sf(ui.INK) sb(ui.ACC)
+    gpu.set(x + w - 5, y, "[X]")
+    sb(ui.INK)
+    ui.closeZone = { x = x + w - 5, y = y, w = 3 }
   end
   sf(ui.FG)
 end
@@ -278,7 +299,7 @@ ui.inBox = inBox
 local function textSize(title, text, minw)
   local maxw = math.min(56, ui.W - 6)
   local lines = ui.wrap(text, maxw - 4)
-  local w = math.max(minw or 14, ulen(title or "") + 8)
+  local w = math.max(minw or 14, ulen(title or "") + 10)
   for _, l in ipairs(lines) do w = math.max(w, ulen(l) + 4) end
   if w > ui.W - 2 then w = ui.W - 2 end
   return lines, w
@@ -346,7 +367,7 @@ function ui.confirm(title, text, defYes)
   end
 end
 
--- ввод строки; возвращает строку или nil (Esc)
+-- ввод строки; возвращает строку или nil (отмена: кнопка [X] или «Отмена»)
 function ui.input(title, label, default, width)
   local fw = math.min(width or 40, ui.W - 10)
   local w = fw + 4
@@ -357,7 +378,9 @@ function ui.input(title, label, default, width)
   ui.shadow(x, y, w, h)
   ui.window(x, y, w, h, title, false)
   ui.set(x + 2, y + 1, usub(tostring(label or ""), 1, w - 4), ui.FG, ui.INK)
-  ui.set(x + 2, y + 5, usub("Enter - ОК    Esc - отмена", 1, w - 4), ui.DIM, ui.INK)
+  local okx, cx, by = x + 2, x + 10, y + 5
+  ui.button(okx, by, "OK", false)
+  ui.button(cx, by, "Отмена", false)
   local function draw()
     if pos - off > fw - 1 then off = pos - fw + 1 end
     if pos < off then off = pos end
@@ -393,13 +416,16 @@ function ui.input(title, label, default, width)
       elseif ev.t == "paste" then
         insert((tostring(ev.text or "")):match("^[^\r\n]*"))
         draw()
+      elseif ev.t == "touch" then
+        if inBox(ev, okx, by, 6, 1) then return buf
+        elseif inBox(ev, cx, by, 10, 1) then return nil end
       end
     end
   end
 end
 
 -- выбор из списка кнопок; опционально флажок "для всех"
--- возвращает номер и состояние флажка, либо nil (Esc)
+-- возвращает номер и состояние флажка, либо nil (кнопка [X])
 function ui.choice(title, text, options, allLabel)
   local lines, w = textSize(title, text or "", 26)
   for _, o in ipairs(options) do w = math.max(w, ulen(o) + 10) end
@@ -517,7 +543,7 @@ function ui.progress(title, text, frac)
   local w = math.min(56, ui.W - 4)
   local h = 6
   local x, y = place(w, h)
-  ui.window(x, y, w, h, title, false)
+  ui.window(x, y, w, h, title, false, false)
   ui.set(x + 2, y + 2, ui.pad(text or "", w - 4), ui.FG, ui.INK)
   local bw = w - 10
   local n = floor(frac * bw)
@@ -531,6 +557,17 @@ function ui.waitAny()
   while true do
     local ev = ui.pull()
     if ev and (ev.t == "key" or ev.t == "touch") then return ev end
+  end
+end
+
+-- диалоги временные: после закрытия возвращаем кнопку [X] окна под ними
+for _, name in ipairs({ "message", "confirm", "input", "choice" }) do
+  local f = ui[name]
+  ui[name] = function(...)
+    local prev = ui.closeZone
+    local r = table.pack(f(...))
+    ui.closeZone = prev
+    return table.unpack(r, 1, r.n)
   end
 end
 

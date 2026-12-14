@@ -109,7 +109,7 @@ function login.remove()
 end
 
 -- ---------- окно ввода пароля ----------
--- lines - строки над полем; msg - сообщение под ним. Возвращает пароль или nil (Esc).
+-- lines - строки над полем; msg - сообщение под ним. Возвращает пароль или nil (кнопка [X], если allowEsc).
 function login.ask(title, lines, msg, allowEsc)
   local w = math.min(50, ui.W - 2)
   local h = #lines + 7
@@ -117,7 +117,7 @@ function login.ask(title, lines, msg, allowEsc)
   local buf = ""
   ui.shadow(x, y, w, h)
   local function draw()
-    ui.window(x, y, w, h, title, false)
+    ui.window(x, y, w, h, title, false, allowEsc and true or false)
     for i, l in ipairs(lines) do ui.set(x + 2, y + 1 + i, usub(l, 1, w - 4), ui.FG, ui.INK) end
     local fy = y + #lines + 3
     ui.set(x + 2, fy, ui.pad(string.rep("*", math.min(ulen(buf), w - 6)) .. "_", w - 4), ui.INK, ui.FG)

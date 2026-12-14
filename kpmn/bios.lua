@@ -62,8 +62,9 @@ local function menu(d)
   call(g, "fill", 1, 1, W, H, " ")
   while true do
     put(1, "КПМН БИОС - выбор диска")
-    put(2, "Enter - загрузить, R - восстановление, Esc")
+    put(2, "Enter/клик - загрузить")
     for i = 1, #d do put(3 + i, (i == sel and "> " or "  ") .. n[i], i == sel) end
+    put(5 + #d, "[ Восстановление выбранного (R) ]")
     local e, _, ch, code = P.pullSignal()
     if e == "key_down" then
       if code == 200 then sel = (sel - 2) % #d + 1
@@ -71,6 +72,9 @@ local function menu(d)
       elseif code == 28 or code == 156 then return d[sel]
       elseif code == 1 then return
       elseif ch == 114 or ch == 1082 then mark(d[sel]) return d[sel] end
+    elseif e == "touch" then
+      if code > 3 and code <= 3 + #d then sel = code - 3 return d[sel]
+      elseif code == 5 + #d then mark(d[sel]) return d[sel] end
     end
   end
 end
@@ -78,11 +82,13 @@ local pick
 pcall(function()
   local d = disks()
   if #d == 0 or not (g and s) then return end
-  put(H, "КПМН БИОС: Del - выбор диска, R - восстановление")
+  put(H, "КПМН БИОС: Del или клик - выбор диска, R - восстановление")
   local t = P.uptime() + 1.2
   while P.uptime() < t do
     local e, _, ch, code = P.pullSignal(0.2)
-    if e == "key_down" then
+    if e == "touch" then
+      pick = menu(d) break
+    elseif e == "key_down" then
       if code == 211 then pick = menu(d) break
       elseif ch == 114 or ch == 1082 then
         pick = P.getBootAddress() or d[1]

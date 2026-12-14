@@ -84,6 +84,17 @@ function editor.open(path, opts)
   local shift = false
   local hist, lastKind, lastY = {}, nil, nil
   local dragFrom = nil
+  local exitX = W - 9          -- кнопки в заголовке (Esc в Minecraft закрывает экран)
+  local saveX = W - 18
+
+  local function tryQuit()
+    if dirty and not quitwarn then
+      msg = " Есть несохранённые изменения! Нажмите [Выход] или Ctrl+Q ещё раз - выйти без сохранения"
+      quitwarn = true
+      return false
+    end
+    return true
+  end
 
   -- ---------- выделение ----------
   local function selection()
@@ -186,7 +197,9 @@ function editor.open(path, opts)
 
     ui.fill(1, 1, W, 1, " ", ui.INK, ui.ACC)
     local head = " KPMN-OS ПРАВКА  " .. path .. (dirty and " *" or "") .. (readonly and "  [ТОЛЬКО ЧТЕНИЕ]" or "")
-    ui.set(1, 1, ui.pad(head, W), ui.INK, ui.ACC)
+    ui.set(1, 1, ui.pad(head, saveX - 2), ui.INK, ui.ACC)
+    if not readonly then ui.set(saveX, 1, "[ Сохр ]", ui.ACC, ui.INK) end
+    ui.set(exitX, 1, "[ Выход ]", ui.ACC, ui.INK)
 
     local sy1, sx1, sy2, sx2 = selection()
     for r = 1, EH do
@@ -273,10 +286,7 @@ function editor.open(path, opts)
         local ln = lines[y]
         local len = ulen(ln)
         if ch == 17 then
-          if dirty and not quitwarn then
-            msg = " Есть несохранённые изменения! Ещё раз Ctrl+Q - выйти без сохранения"
-            quitwarn = true
-          else break end
+          if tryQuit() then break end
         elseif ch == 19 and not readonly then save()
         elseif ch == 6 then
           local q = ui.input("Поиск", "Что искать:", editor.lastFind, 40)
@@ -365,6 +375,12 @@ function editor.open(path, opts)
     elseif ev and ev.t == "paste" and not readonly then
       dropSel() edit("paste")
       insertText(tostring(ev.text or ""))
+    elseif ev and ev.t == "touch" and ev.y == 1 then
+      if ev.x >= exitX and ev.x < exitX + 9 then
+        if tryQuit() then break end
+      elseif not readonly and ev.x >= saveX and ev.x < saveX + 8 then
+        save()
+      end
     elseif ev and (ev.t == "touch" or ev.t == "drag") then
       if ev.y >= 2 and ev.y <= H - 1 and ev.x > GW then
         local ny = math.min(#lines, top + ev.y - 2)
