@@ -531,7 +531,6 @@ function sys.update(cb)
       if not ok then cleanup() return nil, rel .. ": " .. tostring(we) end
     end
     data, old = nil, nil
-    collectgarbage()
   end
 
   local removes = {}

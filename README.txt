@@ -1,4 +1,4 @@
-# KPMN-OS 2.4 для OpenComputers (Minecraft 1.12.2)
+# KPMN-OS 2.4.1 для OpenComputers (Minecraft 1.12.2)
 
 Автономная ОС (без OpenOS): интерфейс RedOS (вкладки 1–4, выпадающие меню,
 двойные рамки, буфер с диалогом конфликтов) + оформление КПМН

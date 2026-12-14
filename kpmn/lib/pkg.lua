@@ -141,7 +141,6 @@ function pkg.install(p, cb)
     local ok, we = vfs.write(dst, data)
     if not ok then vfs.remove(stage) return nil, f .. ": " .. tostring(we) end
     data = nil
-    collectgarbage()
   end
   cb(0.95, "установка")
   vfs.remove(old)
