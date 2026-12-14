@@ -120,6 +120,9 @@ local helpList = {
   { "УСТАНОВИТЬ", "УСТАНОВИТЬ KPMN-OS НА ДИСК (INSTALL)" },
   { "НОСИТЕЛЬ", "СОЗДАТЬ УСТАНОВОЧНЫЙ ДИСК (MKMEDIA)" },
   { "ОБНОВИТЬ", "ОБНОВИТЬ С GITHUB (UPDATE)" },
+  { "ПАКЕТ", "МЕНЕДЖЕР ПАКЕТОВ: ПАКЕТ СПИСОК / УСТАНОВИТЬ / УДАЛИТЬ / ОБНОВИТЬ (PKG)" },
+  { "ПАРОЛЬ", "ПАРОЛЬ УСТАНОВИТЬ [ИМЯ] / УБРАТЬ / БЛОК (PASSWD)" },
+  { "БИОС", "EEPROM: БИОС / БИОС ПРОШИТЬ / БИОС ВЕРНУТЬ (BIOS)" },
   { "НАЙТИ", "ПОИСК СТРОК: НАЙТИ ТЕКСТ ФАЙЛ  ИЛИ  КОМАНДА | НАЙТИ ТЕКСТ (GREP)" },
   { "СОРТ", "СОРТИРОВКА СТРОК (SORT)" },
   { "СЧЁТ", "КОЛИЧЕСТВО СТРОК (WC)" },
@@ -571,6 +574,125 @@ cmds["pastebin"] = function(a)
   end
 end
 
+cmds["пакет"] = function(a)
+  local pkg = require("pkg")
+  local sub = a[1] and unicode.lower(a[1])
+  if not sub or sub == "помощь" or sub == "help" then
+    println("ПАКЕТ СПИСОК            - ПАКЕТЫ ИЗ РЕПОЗИТОРИЯ")
+    println("ПАКЕТ УСТАНОВИТЬ ИМЯ    - УСТАНОВИТЬ")
+    println("ПАКЕТ ОБНОВИТЬ [ИМЯ]    - ОБНОВИТЬ (БЕЗ ИМЕНИ - ВСЕ УСТАНОВЛЕННЫЕ)")
+    println("ПАКЕТ УДАЛИТЬ ИМЯ       - УДАЛИТЬ")
+    println("ПАКЕТ ИНФО ИМЯ          - ПОДРОБНОСТИ")
+    println("ЗАПУСК УСТАНОВЛЕННОГО: ПРОСТО ВВЕДИТЕ ИМЯ ПАКЕТА")
+    return
+  end
+  local function byName(list, n)
+    for _, p in ipairs(list) do if p.name == n then return p end end
+  end
+  local function installOne(p)
+    local last = ""
+    local ok, err = pkg.install(p, function(f, l)
+      if l ~= last then println(string.format("%3d%%  %s", floor(f * 100), l)) last = l end
+    end)
+    if ok then println("УСТАНОВЛЕН: " .. p.name .. " " .. p.version .. "  (ЗАПУСК: " .. p.name .. ")")
+    else println("?" .. tostring(err)) end
+    return ok
+  end
+  if sub == "удалить" or sub == "remove" or sub == "rm" then
+    if not a[2] then println("ФОРМАТ: ПАКЕТ УДАЛИТЬ ИМЯ") return end
+    local ok, err = pkg.remove(a[2])
+    println(ok and ("УДАЛЁН: " .. a[2]) or ("?" .. tostring(err)))
+    return
+  end
+  local list, warns = pkg.fetchIndex()
+  if not list then println("?" .. tostring(warns)) return end
+  local db = pkg.installed()
+  if sub == "список" or sub == "list" then
+    local out = {}
+    for _, p in ipairs(list) do
+      local e = db[p.name]
+      local st = not e and "   " or (pkg.needsUpdate(p, db) and "[+]" or "[*]")
+      out[#out + 1] = string.format("%s %-14s %-8s %s", st, p.name, p.version, p.title or "")
+    end
+    out[#out + 1] = ""
+    out[#out + 1] = "[*] УСТАНОВЛЕН   [+] ЕСТЬ ОБНОВЛЕНИЕ" .. (#warns > 0 and ("   ЗАМЕЧАНИЙ В СПИСКЕ: " .. #warns) or "")
+    term.paged(out)
+  elseif sub == "установить" or sub == "install" then
+    local p = a[2] and byName(list, a[2])
+    if not p then println("?НЕТ ТАКОГО ПАКЕТА (ПАКЕТ СПИСОК)") return end
+    installOne(p)
+  elseif sub == "обновить" or sub == "update" then
+    local n = 0
+    for _, p in ipairs(list) do
+      if (not a[2] or a[2] == p.name) and db[p.name] and pkg.needsUpdate(p, db) then
+        if not installOne(p) then return end
+        n = n + 1
+      end
+    end
+    if n == 0 then println("ВСЁ АКТУАЛЬНО") end
+  elseif sub == "инфо" or sub == "info" then
+    local p = a[2] and byName(list, a[2])
+    if not p then println("?НЕТ ТАКОГО ПАКЕТА") return end
+    println(p.name .. "  " .. p.version .. "  " .. (p.title or ""))
+    if p.desc ~= "" then println(p.desc) end
+    println("ФАЙЛЫ: " .. table.concat(p.files, ", "))
+    local e = db[p.name]
+    println(e and ("УСТАНОВЛЕН: " .. e.version) or "НЕ УСТАНОВЛЕН")
+  else
+    println("?НЕИЗВЕСТНАЯ ПОДКОМАНДА. ПАКЕТ - СПРАВКА")
+  end
+end
+
+cmds["пароль"] = function(a)
+  local login = require("login")
+  local sub = a[1] and unicode.lower(a[1])
+  local function ask(prompt) return term.readline(prompt, { pw = "*" }) end
+  if sub == "убрать" or sub == "remove" then
+    if not login.enabled() then println("ПАРОЛЬ НЕ УСТАНОВЛЕН") return end
+    if not login.verify(ask("ТЕКУЩИЙ ПАРОЛЬ: ")) then println("?НЕВЕРНЫЙ ПАРОЛЬ") return end
+    login.remove()
+    println("ПАРОЛЬ УБРАН")
+  elseif sub == "блок" or sub == "lock" then
+    if not login.enabled() then println("?ПАРОЛЬ НЕ УСТАНОВЛЕН") return end
+    login.lock()
+    term.clear()
+  elseif sub == "установить" or sub == "set" or sub == "сменить" then
+    if login.enabled() and not login.verify(ask("ТЕКУЩИЙ ПАРОЛЬ: ")) then println("?НЕВЕРНЫЙ ПАРОЛЬ") return end
+    local user = a[2] or (login.enabled() and login.user()) or "оператор"
+    local p1 = ask("НОВЫЙ ПАРОЛЬ: ")
+    local p2 = ask("ЕЩЁ РАЗ: ")
+    if p1 ~= p2 then println("?ПАРОЛИ НЕ СОВПАДАЮТ") return end
+    local ok, err = login.setPassword(user, p1)
+    if ok then
+      println("ПАРОЛЬ УСТАНОВЛЕН. ПОЛЬЗОВАТЕЛЬ: " .. user)
+      println("ЗАБЫЛИ? ЗАГРУЗИТЕСЬ С ДРУГОГО ДИСКА И УДАЛИТЕ /KPMN/LOGIN.CFG")
+    else println("?" .. tostring(err)) end
+  else
+    println("ПАРОЛЬ УСТАНОВИТЬ [ИМЯ]  |  ПАРОЛЬ УБРАТЬ  |  ПАРОЛЬ БЛОК")
+    println("СЕЙЧАС: " .. (login.enabled() and ("ВКЛЮЧЁН, ПОЛЬЗОВАТЕЛЬ " .. login.user()) or "НЕ УСТАНОВЛЕН"))
+  end
+end
+
+cmds["биос"] = function(a)
+  local bm = require("biosmgr")
+  local sub = a[1] and unicode.lower(a[1])
+  if sub == "прошить" or sub == "flash" then
+    if not term.confirm("ЗАПИСАТЬ БИОС КПМН В EEPROM (ПРЕЖНИЙ СОХРАНИТСЯ В /KPMN/EEPROM.BAK)") then return end
+    local ok, err = bm.flash()
+    println(ok and "ГОТОВО. ПРИ СТАРТЕ: DEL - ВЫБОР ДИСКА, R - ВОССТАНОВЛЕНИЕ." or ("?" .. tostring(err)))
+  elseif sub == "вернуть" or sub == "restore" then
+    if not term.confirm("ВЕРНУТЬ ПРЕЖНИЙ БИОС ИЗ /KPMN/EEPROM.BAK") then return end
+    local ok, err = bm.restore()
+    println(ok and "ПРЕЖНИЙ БИОС ВОЗВРАЩЁН." or ("?" .. tostring(err)))
+  else
+    local st = bm.status()
+    if not st.present then println("?EEPROM НЕ НАЙДЕН") return end
+    println(string.format("EEPROM: %s, %d ИЗ %d Б", tostring(st.label or "-"), st.used, st.size))
+    println("БИОС: " .. (st.kpmn and "КПМН" or "ДРУГОЙ") .. (st.backup and ", КОПИЯ ПРЕЖНЕГО ЕСТЬ" or ""))
+    println("БИОС ПРОШИТЬ  |  БИОС ВЕРНУТЬ")
+  end
+end
+
 -- английские псевдонимы
 local alias = {
   help = "помощь", ["?"] = "помощь", dir = "дир", ls = "дир", cd = "кд",
@@ -581,6 +703,7 @@ local alias = {
   update = "обновить", time = "время", uptime = "работа", beep = "гудок", ver = "верс",
   exit = "выход", fm = "выход", files = "выход", reboot = "перезагрузка",
   shutdown = "выкл", off = "выкл", theme = "тема", themes = "тема",
+  pkg = "пакет", packages = "пакет", passwd = "пароль", password = "пароль", bios = "биос",
   grep = "найти", find = "найти", sort = "сорт", wc = "счёт",
   changelog = "новое", rollback = "откат", upgrade = "обновдиск",
 }
@@ -605,6 +728,8 @@ local function exec1(line)
     if not ok then println("?" .. tostring(e)) end
     return
   end
+  local pp = require("pkg").find(rawname)
+  if pp then shell.runfile(pp, args) return end
   for _, p in ipairs({ vfs.norm(name, shell.cwd), vfs.norm(name .. ".lua", shell.cwd), "/bin/" .. name .. ".lua" }) do
     if vfs.exists(p) and not vfs.isDir(p) then shell.runfile(p, args) return end
   end

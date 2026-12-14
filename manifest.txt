@@ -1,4 +1,4 @@
-# KPMN-OS 2.3 - список файлов для установки и обновления
+# KPMN-OS 2.4 - список файлов для установки и обновления
 # Одна строка = один путь от корня репозитория.
 # Строка, начинающаяся с минуса (например: -kpmn/lib/старый.lua), означает:
 # удалить этот файл при обновлении. Допустимы только пути внутри kpmn/.
@@ -10,6 +10,9 @@ kpmn/lib/ui.lua
 kpmn/lib/sys.lua
 kpmn/lib/term.lua
 kpmn/lib/cmdline.lua
+kpmn/lib/pkg.lua
+kpmn/lib/login.lua
+kpmn/lib/biosmgr.lua
 kpmn/lib/logo.lua
 kpmn/lib/themes.lua
 kpmn/lib/openos.lua
@@ -18,6 +21,8 @@ kpmn/apps/editor.lua
 kpmn/apps/shell.lua
 kpmn/apps/settings.lua
 kpmn/apps/installer.lua
+kpmn/apps/pkgman.lua
+kpmn/bios.lua
 kpmn/themes/_template.txt
 kpmn/themes/amber.txt
 kpmn/themes/dark.txt

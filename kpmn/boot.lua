@@ -109,13 +109,18 @@ function boot.run()
   end
 
   local shell = require("apps.shell")
+  local desktop = require("apps.desktop")
+  sys.bootOk() -- все модули загружены: загрузка удалась (см. восстановление в init.lua)
+
+  -- пароль: вход до автозапуска и до рабочего стола
+  local login = require("login")
+  if login.enabled() then login.gate() end
+
   if sys.vfs.exists("/autoexec.lua") then
     term.clear()
     shell.runfile("/autoexec.lua", {})
   end
 
-  local desktop = require("apps.desktop")
-  sys.bootOk() -- все модули загружены: загрузка удалась (см. восстановление в init.lua)
   local mode = (cfg.start == "shell") and "shell" or "desktop"
   local dir = nil
   while true do

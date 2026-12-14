@@ -282,6 +282,12 @@ function settings.config(repaint)
         for i, o in ipairs(opts) do if o == c.res then nxt = i % #opts + 1 end end
         c.res = opts[nxt]
       end },
+    { "Репозиторий пакетов", function() return (c.pkgrepo ~= "" and c.pkgrepo) or "как у системы" end, function()
+        local v = ui.input("Репозиторий пакетов", "пользователь/репозиторий (пусто - как у системы)", c.pkgrepo, 40)
+        if v == "" then c.pkgrepo = ""
+        elseif v and v:match("^[%w%-_%.]+/[%w%-_%.]+$") then c.pkgrepo = v
+        elseif v then ui.message("Ошибка", "Нужен формат: пользователь/репозиторий") end
+      end },
     { "Совместимость с OpenOS", function() return yn(c.compat ~= false) end, function() c.compat = not (c.compat ~= false) end },
     { "Запуск системы", function() return c.start == "shell" and "Терминал" or "Рабочий стол" end, function()
         c.start = (c.start == "shell") and "desktop" or "shell"
@@ -364,6 +370,79 @@ end
 -- ------------------------------------------------------------
 --  Что нового, откат, обновление с GitHub
 -- ------------------------------------------------------------
+-- ------------------------------------------------------------
+--  Пароль и БИОС
+-- ------------------------------------------------------------
+local function setPassword(change)
+  local login = require("login")
+  if change then
+    local cur = login.ask("Смена пароля", { "Введите текущий пароль:" }, "", true)
+    if cur == nil then return false end
+    if not login.verify(cur) then ui.message("Пароль", "Неверный пароль.") return false end
+  end
+  local user = ui.input("Пользователь", "Имя пользователя для экрана входа:", change and login.user() or "оператор", 24)
+  if not user or user == "" then return false end
+  local p1 = login.ask("Новый пароль", { "Пользователь: " .. user, "Введите новый пароль:" }, "", true)
+  if p1 == nil then return false end
+  local p2 = login.ask("Новый пароль", { "Пользователь: " .. user, "Повторите пароль:" }, "", true)
+  if p2 ~= p1 then ui.message("Пароль", "Пароли не совпали. Ничего не изменено.") return false end
+  local ok, err = login.setPassword(user, p1)
+  if not ok then ui.message("Ошибка", tostring(err)) return false end
+  ui.message("Пароль установлен", "При следующей загрузке потребуется вход. Забыли пароль? Загрузитесь с другого диска и удалите файл /kpmn/login.cfg. Это защита от случайных людей, а не от того, кто может вынуть диск.")
+  return true
+end
+
+function settings.password()
+  local login = require("login")
+  if not login.enabled() then
+    if not ui.confirm("Пароль", "Пароль не установлен. Установить? При каждой загрузке будет запрашиваться вход.", true) then return false end
+    return setPassword(false)
+  end
+  local idx = ui.choice("Пароль и блокировка", "Пользователь: " .. login.user(),
+    { "Сменить пароль", "Убрать пароль", "Заблокировать сейчас", "Отмена" })
+  if idx == 1 then return setPassword(true)
+  elseif idx == 2 then
+    local cur = login.ask("Убрать пароль", { "Введите текущий пароль:" }, "", true)
+    if cur == nil then return false end
+    if not login.verify(cur) then ui.message("Пароль", "Неверный пароль.") return false end
+    login.remove()
+    ui.message("Пароль", "Пароль убран. Вход при загрузке больше не требуется.")
+    return true
+  elseif idx == 3 then login.lock() return true end
+  return false
+end
+
+function settings.lock()
+  local login = require("login")
+  if not login.enabled() then
+    ui.message("Блокировка", "Пароль не установлен. Задайте его: «Настройки - Пароль и блокировка».")
+    return false
+  end
+  login.lock()
+  return true
+end
+
+function settings.bios()
+  local bm = require("biosmgr")
+  local st = bm.status()
+  if not st.present then ui.message("БИОС", "В компьютере нет EEPROM.") return false end
+  local info = string.format("EEPROM: %s, занято %d из %d Б. Сейчас: %s.%s", tostring(st.label or "-"), st.used, st.size,
+    st.kpmn and "БИОС КПМН" or "другой БИОС", st.backup and " Копия прежнего БИОС есть." or "")
+  local idx = ui.choice("БИОС КПМН", info, { "Прошить БИОС КПМН", "Вернуть прежний БИОС", "Отмена" })
+  if idx == 1 then
+    if not ui.confirm("Прошивка EEPROM", "Будет записан БИОС КПМН (выбор диска по Del при старте, режим восстановления). Прежний БИОС сохранится в /kpmn/eeprom.bak. Продолжить?", false) then return false end
+    local ok, err = bm.flash()
+    ui.message(ok and "Готово" or "Ошибка", ok and "БИОС КПМН записан. При следующем старте внизу экрана появится подсказка: Del - выбор диска, R - восстановление." or tostring(err))
+    return ok
+  elseif idx == 2 then
+    if not ui.confirm("Возврат БИОС", "Вернуть прежнее содержимое EEPROM из /kpmn/eeprom.bak?", false) then return false end
+    local ok, err = bm.restore()
+    ui.message(ok and "Готово" or "Ошибка", ok and "Прежний БИОС возвращён." or tostring(err))
+    return ok
+  end
+  return false
+end
+
 function settings.changelog()
   if not sys.vfs.exists("/kpmn/changelog.txt") then
     ui.message("Что нового", "Файл списка изменений не найден.")

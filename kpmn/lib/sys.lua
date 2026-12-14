@@ -317,6 +317,7 @@ local DEFAULTS = {
   fast = false,      -- быстрая загрузка
   theme = "red",     -- имя темы: red, green, contrast или файл из /kpmn/themes
   res = "80x25",     -- разрешение экрана
+  pkgrepo = "",      -- репозиторий пакетов (пусто = как у системы)
   compat = true,     -- совместимость с программами OpenOS
   start = "desktop", -- desktop | shell
   repo = "ВАШ_ЛОГИН/kpmn-os", -- GitHub: пользователь/репозиторий
