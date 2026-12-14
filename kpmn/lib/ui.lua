@@ -66,16 +66,29 @@ function ui.setTheme(name)
   ui.pal = pal
 end
 
-function ui.init(theme)
+-- "ШИРИНАxВЫСОТА" -> числа, не больше возможностей видеокарты и экрана
+function ui.parseRes(spec)
+  local w, h = tostring(spec or ""):match("^(%d+)x(%d+)$")
+  w, h = tonumber(w), tonumber(h)
+  if not w or not h then w, h = 80, 25 end
+  local mw, mh = gpu.maxResolution()
+  return math.max(1, math.min(w, mw)), math.max(1, math.min(h, mh))
+end
+
+function ui.setRes(spec)
+  local w, h = ui.parseRes(spec)
+  pcall(gpu.setResolution, w, h)
+  ui.W, ui.H = gpu.getResolution()
+end
+
+function ui.init(theme, res)
   local ga = component.list("gpu")()
   local sa = component.list("screen")()
   if not (ga and sa) then error("нет видеокарты или экрана", 0) end
   gpu = component.proxy(ga)
   gpu.bind(sa)
   ui.gpu = gpu
-  local mw, mh = gpu.maxResolution()
-  gpu.setResolution(math.min(80, mw), math.min(25, mh))
-  ui.W, ui.H = gpu.getResolution()
+  ui.setRes(res)
   ui.baseDepth = gpu.getDepth()
   ui.setTheme(theme or "red")
 end

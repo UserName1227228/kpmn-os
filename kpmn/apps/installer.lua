@@ -10,7 +10,7 @@ local floor = math.floor
 
 local installer = {}
 local MARK = "/.installed"
-local SKIP = { [MARK] = true, ["/kpmn/config.cfg"] = true, ["/kpmn/.booting"] = true, ["/kpmn.bak/"] = true }
+local SKIP = { [MARK] = true, ["/kpmn/config.cfg"] = true, ["/kpmn/.booting"] = true, ["/kpmn/history.txt"] = true, ["/kpmn.bak/"] = true }
 
 local bootAddr = sys.bootAddress
 local bootFs = sys.bootProxy

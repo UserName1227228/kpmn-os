@@ -5,6 +5,7 @@
 -- ============================================================
 local component, computer, unicode = component, computer, unicode
 local ui = require("ui")
+local cmdline = require("cmdline")
 local sys = require("sys")
 local term = require("term")
 local vfs = sys.vfs
@@ -49,7 +50,7 @@ local function makeenv(args)
     waitkey = term.waitkey, ui = ui, vfs = vfs, core = sys,
     resolve = function(p) return vfs.norm(p, shell.cwd) end,
     readfile = vfs.read, writefile = vfs.write,
-    W = W, H = H,
+    W = ui.W, H = ui.H,
   }
   env.component, env.computer, env.unicode = component, computer, unicode
   env._G = env
@@ -119,6 +120,9 @@ local helpList = {
   { "УСТАНОВИТЬ", "УСТАНОВИТЬ KPMN-OS НА ДИСК (INSTALL)" },
   { "НОСИТЕЛЬ", "СОЗДАТЬ УСТАНОВОЧНЫЙ ДИСК (MKMEDIA)" },
   { "ОБНОВИТЬ", "ОБНОВИТЬ С GITHUB (UPDATE)" },
+  { "НАЙТИ", "ПОИСК СТРОК: НАЙТИ ТЕКСТ ФАЙЛ  ИЛИ  КОМАНДА | НАЙТИ ТЕКСТ (GREP)" },
+  { "СОРТ", "СОРТИРОВКА СТРОК (SORT)" },
+  { "СЧЁТ", "КОЛИЧЕСТВО СТРОК (WC)" },
   { "НОВОЕ", "СПИСОК ИЗМЕНЕНИЙ (CHANGELOG)" },
   { "ОТКАТ", "ВЕРНУТЬ ПРОШЛУЮ ВЕРСИЮ (ROLLBACK)" },
   { "ОБНОВДИСК", "ОБНОВИТЬ KPMN-OS НА ДРУГОМ ДИСКЕ БЕЗ СТИРАНИЯ (UPGRADE)" },
@@ -144,7 +148,44 @@ cmds["помощь"] = function()
   term.paged(out)
 end
 
+-- раскрытие масок * и ? (только последний сегмент пути)
+local function expandGlobs(args)
+  local out = {}
+  for _, a in ipairs(args) do
+    if cmdline.hasGlob(a) then
+      local dirpart, mask = a:match("^(.*/)([^/]*)$")
+      if not dirpart then dirpart, mask = "", a end
+      local base = vfs.norm(dirpart == "" and "." or dirpart, shell.cwd)
+      local found = {}
+      for _, n in ipairs(vfs.list(base) or {}) do
+        local nm = n:gsub("/$", "")
+        if cmdline.globMatch(mask, nm) then found[#found + 1] = dirpart .. nm end
+      end
+      table.sort(found)
+      if #found == 0 then out[#out + 1] = a else for _, f in ipairs(found) do out[#out + 1] = f end end
+    else
+      out[#out + 1] = a
+    end
+  end
+  return out
+end
+
+local function fileLines(path)
+  local p = vfs.norm(path, shell.cwd)
+  if not vfs.exists(p) or vfs.isDir(p) then return nil end
+  return cmdline.lines(vfs.read(p) or "")
+end
+
 cmds["дир"] = function(a)
+  if #a > 1 then
+    for _, n in ipairs(a) do
+      local p = vfs.norm(n, shell.cwd)
+      if vfs.exists(p) then
+        println(ui.pad(vfs.basename(p), 26) .. (vfs.isDir(p) and " <ПАПКА>" or string.format(" %8d", vfs.size(p))))
+      end
+    end
+    return
+  end
   local p = vfs.norm(a[1], shell.cwd)
   if not vfs.exists(p) then println("?ПУТЬ НЕ НАЙДЕН") return end
   if not vfs.isDir(p) then
@@ -178,13 +219,52 @@ cmds["кд"] = function(a)
 end
 
 cmds["тип"] = function(a)
-  if not a[1] then println("ФОРМАТ: ТИП ФАЙЛ") return end
-  local p = vfs.norm(a[1], shell.cwd)
-  if not vfs.exists(p) or vfs.isDir(p) then println("?ФАЙЛ НЕ НАЙДЕН") return end
-  local d = (vfs.read(p) or ""):gsub("\r", "")
+  if not a[1] then
+    if shell.stdin then term.paged(shell.stdin) else println("ФОРМАТ: ТИП ФАЙЛ [ФАЙЛ...]") end
+    return
+  end
   local out = {}
-  for l in (d .. "\n"):gmatch("(.-)\n") do out[#out + 1] = l end
+  for _, n in ipairs(a) do
+    local lines = fileLines(n)
+    if not lines then println("?ФАЙЛ НЕ НАЙДЕН: " .. n)
+    else
+      if #a > 1 then out[#out + 1] = "--- " .. n .. " ---" end
+      for _, l in ipairs(lines) do out[#out + 1] = l end
+    end
+  end
   term.paged(out)
+end
+
+cmds["найти"] = function(a)
+  if not a[1] then println("ФОРМАТ: НАЙТИ ТЕКСТ [ФАЙЛ...]  ИЛИ  КОМАНДА | НАЙТИ ТЕКСТ") return end
+  local needle = unicode.lower(a[1])
+  local function scan(lines, prefix)
+    for _, l in ipairs(lines) do
+      if unicode.lower(l):find(needle, 1, true) then println(prefix .. l) end
+    end
+  end
+  if #a >= 2 then
+    for _, n in ipairs(expandGlobs({ table.unpack(a, 2) })) do
+      local lines = fileLines(n)
+      if lines then scan(lines, #a > 2 and (n .. ":") or "") else println("?ФАЙЛ НЕ НАЙДЕН: " .. n) end
+    end
+  elseif shell.stdin then scan(shell.stdin, "")
+  else println("?НЕТ ВВОДА: УКАЖИТЕ ФАЙЛ ИЛИ ИСПОЛЬЗУЙТЕ |") end
+end
+
+cmds["сорт"] = function(a)
+  local lines = a[1] and fileLines(a[1]) or shell.stdin
+  if not lines then println("?НЕТ ВВОДА: УКАЖИТЕ ФАЙЛ ИЛИ ИСПОЛЬЗУЙТЕ |") return end
+  local t = {}
+  for i, l in ipairs(lines) do t[i] = l end
+  table.sort(t, function(x, y) return unicode.lower(x) < unicode.lower(y) end)
+  for _, l in ipairs(t) do println(l) end
+end
+
+cmds["счёт"] = function(a)
+  local lines = a[1] and fileLines(a[1]) or shell.stdin
+  if not lines then println("?НЕТ ВВОДА: УКАЖИТЕ ФАЙЛ ИЛИ ИСПОЛЬЗУЙТЕ |") return end
+  println(tostring(#lines))
 end
 
 cmds["ред"] = function(a)
@@ -199,21 +279,33 @@ cmds["мкдир"] = function(a)
 end
 
 cmds["удал"] = function(a)
-  if not a[1] then println("ФОРМАТ: УДАЛ ПУТЬ") return end
-  local p = vfs.norm(a[1], shell.cwd)
-  if vfs.isSystemDir(p) then println("?ОТКАЗАНО") return end
-  if not vfs.exists(p) then println("?НЕ НАЙДЕНО") return end
-  if vfs.isDir(p) and not term.confirm("УДАЛИТЬ ПАПКУ " .. p .. " СО ВСЕМ СОДЕРЖИМЫМ") then return end
-  if not vfs.remove(p) then println("?НЕ УДАЛОСЬ УДАЛИТЬ") end
+  if not a[1] then println("ФОРМАТ: УДАЛ ПУТЬ [ПУТЬ...]  (МОЖНО С МАСКАМИ: УДАЛ *.TXT)") return end
+  for _, n in ipairs(a) do
+    local p = vfs.norm(n, shell.cwd)
+    if vfs.isSystemDir(p) then println("?ОТКАЗАНО: " .. n)
+    elseif not vfs.exists(p) then println("?НЕ НАЙДЕНО: " .. n)
+    elseif vfs.isDir(p) and not term.confirm("УДАЛИТЬ ПАПКУ " .. p .. " СО ВСЕМ СОДЕРЖИМЫМ") then
+      -- пропускаем
+    elseif not vfs.remove(p) then println("?НЕ УДАЛОСЬ УДАЛИТЬ: " .. n) end
+  end
 end
 
 cmds["копир"] = function(a)
-  if not (a[1] and a[2]) then println("ФОРМАТ: КОПИР ОТКУДА КУДА") return end
-  local src, dst = vfs.norm(a[1], shell.cwd), vfs.norm(a[2], shell.cwd)
-  if not vfs.exists(src) then println("?ИСТОЧНИК НЕ НАЙДЕН") return end
-  if vfs.exists(dst) and vfs.isDir(dst) then dst = vfs.join(dst, vfs.basename(src)) end
-  local ok, err = vfs.copyTree(src, dst)
-  if ok then println("СКОПИРОВАНО") else println("?" .. tostring(err)) end
+  if #a < 2 then println("ФОРМАТ: КОПИР ОТКУДА КУДА  (ИЛИ КОПИР *.LUA ПАПКА)") return end
+  local dst = vfs.norm(a[#a], shell.cwd)
+  if #a > 2 and not (vfs.exists(dst) and vfs.isDir(dst)) then println("?КУДА: ДОЛЖНА БЫТЬ СУЩЕСТВУЮЩАЯ ПАПКА") return end
+  local n = 0
+  for i = 1, #a - 1 do
+    local src = vfs.norm(a[i], shell.cwd)
+    if not vfs.exists(src) then println("?ИСТОЧНИК НЕ НАЙДЕН: " .. a[i])
+    else
+      local target = dst
+      if vfs.exists(dst) and vfs.isDir(dst) then target = vfs.join(dst, vfs.basename(src)) end
+      local ok, err = vfs.copyTree(src, target)
+      if ok then n = n + 1 else println("?" .. tostring(err)) end
+    end
+  end
+  if n > 0 then println("СКОПИРОВАНО: " .. n) end
 end
 
 cmds["имя"] = function(a)
@@ -382,10 +474,25 @@ cmds["тема"] = function(a)
     println("ТЕМА ИМЯ         - ПРИМЕНИТЬ")
     println("ТЕМА НОВАЯ ИМЯ [ОСНОВА] - СОЗДАТЬ СВОЮ (ФАЙЛ .TXT)")
     println("ТЕМА ПРОВЕРИТЬ ИМЯ - ПРОВЕРИТЬ ФАЙЛ ТЕМЫ")
+    println("ТЕМА СКАЧАТЬ ССЫЛКА [ИМЯ] - ЗАГРУЗИТЬ ТЕМУ ПО ССЫЛКЕ")
     println("ТЕМА ПАПКА       - ГДЕ ЛЕЖАТ ТЕМЫ: " .. themes.DIR)
     return
   end
   if sub == "папка" or sub == "dir" then println(themes.DIR) return end
+  if sub == "скачать" or sub == "get" then
+    if not a[2] then println("ФОРМАТ: ТЕМА СКАЧАТЬ ССЫЛКА [ИМЯ]") return end
+    local name = a[3] or a[2]:match("([^/?#]+)%.[tT][xX][tT]")
+    if not name then println("?УКАЖИТЕ ИМЯ: ТЕМА СКАЧАТЬ ССЫЛКА ИМЯ") return end
+    local id, w = themes.fetch(a[2], name, false)
+    if not id and w == themes.EXISTS and term.confirm("ТЕМА " .. name .. " УЖЕ ЕСТЬ. ЗАМЕНИТЬ") then
+      id, w = themes.fetch(a[2], name, true)
+    end
+    if not id then println("?" .. tostring(w)) return end
+    println("СОХРАНЕНО: " .. themes.path(id))
+    if #w > 0 then println("ЗАМЕЧАНИЙ: " .. #w .. " (ТЕМА ПРОВЕРИТЬ " .. id .. ")") end
+    println("ПРИМЕНИТЬ: ТЕМА " .. id)
+    return
+  end
   if sub == "новая" or sub == "new" then
     if not a[2] then println("ФОРМАТ: ТЕМА НОВАЯ ИМЯ [ОСНОВА]") return end
     local id, e = themes.create(a[2], a[3] or ui.theme)
@@ -474,36 +581,25 @@ local alias = {
   update = "обновить", time = "время", uptime = "работа", beep = "гудок", ver = "верс",
   exit = "выход", fm = "выход", files = "выход", reboot = "перезагрузка",
   shutdown = "выкл", off = "выкл", theme = "тема", themes = "тема",
+  grep = "найти", find = "найти", sort = "сорт", wc = "счёт",
   changelog = "новое", rollback = "откат", upgrade = "обновдиск",
 }
 for k, v in pairs(alias) do cmds[k] = cmds[v] end
 
-local function parse(line)
-  local args, i = {}, 1
-  while i <= #line do
-    local c = line:sub(i, i)
-    if c:match("%s") then
-      i = i + 1
-    elseif c == '"' then
-      local j = line:find('"', i + 1, true) or (#line + 1)
-      args[#args + 1] = line:sub(i + 1, j - 1)
-      i = j + 1
-    else
-      local j = line:find("%s", i) or (#line + 1)
-      args[#args + 1] = line:sub(i, j - 1)
-      i = j
-    end
-  end
-  return args
-end
+local parse = cmdline.parse
 
-local function exec(line)
+-- команды, которые понимают маски * и ?
+local globCmds = {}
+for _, n in ipairs({ "дир", "тип", "удал", "копир" }) do globCmds[cmds[n]] = true end
+
+local function exec1(line)
   local args = parse(line)
   if #args == 0 then return end
   local rawname = table.remove(args, 1)
   local name = unicode.lower(rawname)
   local f = cmds[name]
   if f then
+    if globCmds[f] then args = expandGlobs(args) end
     local ok, e = pcall(f, args)
     ui.col(ui.FG, ui.BG)
     if not ok then println("?" .. tostring(e)) end
@@ -518,6 +614,89 @@ local function exec(line)
   if p then shell.runfile(p, args) return end
   println("?НЕИЗВЕСТНАЯ КОМАНДА ИЛИ ФАЙЛ")
 end
+
+-- строка целиком: a | b | c > файл
+local function exec(line)
+  local stages, err = cmdline.split(line)
+  if not stages then println("?" .. err) return end
+  if #stages == 0 then return end
+  if #stages == 1 and not stages[1].redir then exec1(stages[1].text) return end
+  local input = nil
+  for i, st in ipairs(stages) do
+    local capture = (i < #stages) or st.redir ~= nil
+    local buf = {}
+    shell.stdin = input
+    if capture then term.sink = function(s) buf[#buf + 1] = s end end
+    local ok, e = pcall(exec1, st.text)
+    term.sink = nil
+    shell.stdin = nil
+    if not ok then println("?" .. tostring(e)) return end
+    if capture then
+      local text = table.concat(buf)
+      if st.redir then
+        local p = vfs.norm(st.file, shell.cwd)
+        if vfs.isDir(p) then println("?ЭТО ПАПКА: " .. p) return end
+        if st.redir == ">>" then text = (vfs.read(p) or "") .. text end
+        local wok, we = vfs.write(p, text)
+        if not wok then println("?" .. tostring(we)) return end
+        input = nil
+      else
+        input = cmdline.lines(text)
+      end
+    end
+  end
+end
+
+-- Tab: команды и пути
+local function hint(buf)
+  local head, word = buf:match("^(.*%s)(%S*)$")
+  local first = not head
+  if first then head, word = "", buf end
+  local lw = unicode.lower(word)
+  local list, seen = {}, {}
+  local function add(s)
+    if not seen[s] then seen[s] = true list[#list + 1] = s end
+  end
+  if first and not word:find("/", 1, true) then
+    for name in pairs(cmds) do
+      if unicode.lower(name):sub(1, #lw) == lw then add(name) end
+    end
+    for _, n in ipairs(vfs.list("/bin") or {}) do
+      local nm = n:gsub("/$", ""):gsub("%.lua$", "")
+      if n:sub(-1) ~= "/" and unicode.lower(nm):sub(1, #lw) == lw then add(nm) end
+    end
+  end
+  local dirpart, prefix = word:match("^(.*/)([^/]*)$")
+  if not dirpart then dirpart, prefix = "", word end
+  local lp = unicode.lower(prefix)
+  local base = vfs.norm(dirpart == "" and "." or dirpart, shell.cwd)
+  if vfs.isDir(base) then
+    for _, n in ipairs(vfs.list(base) or {}) do
+      local nm = n:gsub("/$", "")
+      if unicode.lower(nm):sub(1, #lp) == lp then add(dirpart .. nm .. (n:sub(-1) == "/" and "/" or "")) end
+    end
+  end
+  table.sort(list)
+  local out = {}
+  for i = 1, math.min(#list, 40) do out[i] = head .. list[i] end
+  return out
+end
+
+shell.hint = hint
+
+-- история команд между перезагрузками
+local HIST = "/kpmn/history.txt"
+local function loadHistory()
+  local d = vfs.read(HIST)
+  if not d then return end
+  term.history = {}
+  for _, l in ipairs(cmdline.lines(d)) do term.history[#term.history + 1] = l end
+end
+local function saveHistory()
+  local h = term.history
+  while #h > 60 do table.remove(h, 1) end
+  pcall(vfs.write, HIST, table.concat(h, "\n") .. "\n")
+end
 shell.execLine = exec
 
 -- ------------------------------------------------------------
@@ -530,9 +709,12 @@ function shell.run(startdir)
   acc("KPMN-OS " .. sys.version() .. "  ТЕРМИНАЛ\n")
   println("ВВЕДИТЕ ПОМОЩЬ ДЛЯ СПИСКА КОМАНД. ВЫХОД - НА РАБОЧИЙ СТОЛ.")
   println("")
+  loadHistory()
   while not state.quit do
     if term.pos() > 1 then term.newline() end
-    local line = term.readline("A:" .. shell.cwd .. ">")
+    local n0 = #term.history
+    local line = term.readline("A:" .. shell.cwd .. ">", { hint = hint })
+    if #term.history ~= n0 then saveHistory() end
     if line:match("%S") then exec(line) end
   end
 end

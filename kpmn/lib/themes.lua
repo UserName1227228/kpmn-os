@@ -35,8 +35,13 @@ local BUILTIN = {
     bg = 0x000000, fg = 0x33FF33, acc = 0xAAFFAA, ink = 0x003300,
     dim = 0x1E9E1E, shade = 0x001A00, laurel = 0x33FF33,
   },
+  contrast = {
+    title = "Высокий контраст",
+    bg = 0x000000, fg = 0xFFFFFF, acc = 0xFFFF00, ink = 0x000000,
+    dim = 0xC8C8C8, shade = 0x303030, laurel = 0x00FF00,
+  },
 }
-local BUILTIN_ORDER = { "red", "green" }
+local BUILTIN_ORDER = { "red", "green", "contrast" }
 
 -- допустимые имена ключей в файле (русские и английские)
 local KEYS = {
@@ -274,6 +279,40 @@ function themes.create(name, baseId)
   if not ok then return nil, tostring(e) end
   themes.reload()
   return id
+end
+
+themes.EXISTS = "тема с таким именем уже есть"
+
+-- ссылки на страницы GitHub/pastebin -> прямая ссылка на текст
+local function rawUrl(url)
+  url = url:gsub("^https://github%.com/([^/]+)/([^/]+)/blob/(.+)$", "https://raw.githubusercontent.com/%1/%2/%3")
+  url = url:gsub("^https?://pastebin%.com/(%w+)$", "https://pastebin.com/raw/%1")
+  return url
+end
+
+-- скачать тему по ссылке и сохранить как /kpmn/themes/<name>.txt
+-- возвращает id и список замечаний, либо nil, ошибка
+function themes.fetch(url, name, overwrite)
+  if not sys.net.available() then return nil, "нет интернет-карты" end
+  url = tostring(url or ""):match("^%s*(.-)%s*$")
+  if not url:match("^https?://") then return nil, "нужна ссылка вида https://..." end
+  local id = safeName(name)
+  if not id then return nil, "недопустимое имя (без / \\ = : * ? и без _ или . в начале)" end
+  if BUILTIN[id] and not themes.isFile(id) then return nil, "имя занято встроенной темой, выберите другое" end
+  if themes.isFile(id) and not overwrite then return nil, themes.EXISTS end
+  local data, err = sys.net.get(rawUrl(url))
+  if not data then return nil, "не удалось скачать: " .. tostring(err) end
+  if #data > 8192 then return nil, "файл слишком большой для темы (больше 8 КБ)" end
+  if not data:find("=", 1, true) and not data:find(":", 1, true) then
+    return nil, "это не похоже на файл темы (нет строк «ключ = цвет»)"
+  end
+  local t, warns = themes.parse(data, id)
+  if not t then return nil, "файл темы не разобран" end
+  vfs.mkdirs(themes.DIR)
+  local ok, e = vfs.write(fileOf(id), data)
+  if not ok then return nil, tostring(e) end
+  themes.reload()
+  return id, warns
 end
 
 function themes.delete(id)

@@ -11,7 +11,7 @@ function boot.run()
   local ui = require("ui")
   local sys = require("sys")
   local cfg = sys.cfg
-  ui.init(cfg.theme)
+  ui.init(cfg.theme, cfg.res)
   local gpu = ui.gpu
   local W, H = ui.W, ui.H
   local term = require("term")

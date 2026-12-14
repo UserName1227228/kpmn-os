@@ -24,12 +24,24 @@ local PER, sizeX, sizeW, typeX, typeW, nameW
 local path = "/"
 local entries = {}
 local sel, top = 1, 1
-local clip = nil
+local clip = nil     -- { items = { {path, name, dir} ... }, cut = bool }
+local marked = {}    -- отмеченные имена в текущей папке
 local quitAction = nil
 local tabX = {}
 
 local TABS = { "Редактор", "Буфер", "Настройки", "Система" }
 local FKEYS = { "Справ", "Имя", "Просм", "Правка", "Копир", "Встав", "Папка", "Удал", "Меню", "Сист" }
+
+-- размеры колонок зависят от разрешения экрана
+local function layout()
+  W, H = ui.W, ui.H
+  PER = math.max(3, H - 6)
+  sizeW = 12
+  sizeX = W - sizeW
+  typeW = 11
+  typeX = (W >= 50) and (sizeX - typeW - 1) or nil
+  nameW = (typeX and (typeX - 3) or (sizeX - 3))
+end
 
 -- ------------------------------------------------------------
 --  Вспомогательное
@@ -109,6 +121,13 @@ local function load()
   lowerSort(fl)
   for _, n in ipairs(ds) do entries[#entries + 1] = { name = n, dir = true } end
   for _, n in ipairs(fl) do entries[#entries + 1] = { name = n, dir = false } end
+  for n in pairs(marked) do
+    local found = false
+    for _, e in ipairs(entries) do
+      if e.name == n and not e.up then found = true break end
+    end
+    if not found then marked[n] = nil end
+  end
   clampScroll()
 end
 
@@ -141,6 +160,7 @@ local function drawRow(i, y)
   elseif e and e.dir then f = ui.ACC end
   ui.fill(1, y, W, 1, " ", f, b)
   if not e then return end
+  if marked[e.name] then ui.set(1, y, "*", i == sel and f or ui.ACC, b) end
   local name = e.name
   if e.dir and not e.up then name = name .. "/" end
   ui.set(2, y, usub(name, 1, nameW), f, b)
@@ -175,6 +195,9 @@ local function drawInfo()
   else
     left = " (пусто)"
   end
+  local mc = 0
+  for _ in pairs(marked) do mc = mc + 1 end
+  if mc > 0 then left = " Отмечено: " .. mc .. "  (Ins/пробел - отметить, Ctrl+A - все, Ctrl+X/C/V)" end
   local total, used = vfs.space(path)
   local right = string.format("ОЗУ %dК  Диск %dК своб. ", floor(computer.freeMemory() / 1024), floor((total - used) / 1024))
   ui.set(1, H - 1, usub(left, 1, W - ulen(right) - 1), ui.FG, ui.BG)
@@ -211,6 +234,7 @@ end
 -- ------------------------------------------------------------
 local function setPath(p, selectName)
   path = p
+  marked = {}
   sel, top = 1, 1
   load()
   if selectName then
@@ -298,7 +322,42 @@ local function renameEntry(e)
   for i, en in ipairs(entries) do if en.name == new then sel = i break end end
 end
 
+-- выбранные элементы: все отмеченные, иначе текущий
+local function selectedEntries()
+  local out = {}
+  if next(marked) then
+    for _, e in ipairs(entries) do
+      if marked[e.name] and not e.up then out[#out + 1] = e end
+    end
+  elseif entries[sel] and not entries[sel].up then
+    out[1] = entries[sel]
+  end
+  return out
+end
+
+local function deleteMarked()
+  local list = selectedEntries()
+  if #list == 0 then marked = {} return end
+  for _, e in ipairs(list) do
+    local p = fullPath(e)
+    if protected(p) or criticalPath(p) then
+      ui.message("Нельзя", "Среди отмеченных есть системный элемент «" .. e.name .. "». Снимите с него отметку.")
+      return
+    end
+  end
+  if not canWriteHere() then return end
+  if not sure("Удалить отмеченное", "Удалить элементов: " .. #list .. " (папки - со всем содержимым)?") then return end
+  local failed = 0
+  for _, e in ipairs(list) do
+    if not vfs.remove(fullPath(e)) then failed = failed + 1 end
+  end
+  marked = {}
+  load()
+  if failed > 0 then ui.message("Ошибка", "Не удалось удалить: " .. failed) end
+end
+
 local function deleteEntry(e)
+  if next(marked) then return deleteMarked() end
   if not e or e.up then return end
   local p = fullPath(e)
   if protected(p) then ui.message("Нельзя", "Системный каталог нельзя удалить.") return end
@@ -361,13 +420,25 @@ end
 -- ------------------------------------------------------------
 --  Буфер обмена
 -- ------------------------------------------------------------
-local function copyToBuffer(e)
-  if not e or e.up then return end
-  local p = fullPath(e)
-  if protected(p) then ui.message("Нельзя", "Системный каталог нельзя скопировать.") return end
-  clip = { path = p, name = e.name, dir = e.dir }
-  ui.message("Буфер", "«" .. e.name .. "» скопирован в буфер.")
+local function toBuffer(cut)
+  local list = selectedEntries()
+  if #list == 0 then return end
+  local items = {}
+  for _, e in ipairs(list) do
+    local p = fullPath(e)
+    if protected(p) then ui.message("Нельзя", "Системный каталог нельзя " .. (cut and "вырезать." or "скопировать.")) return end
+    if cut and criticalPath(p) and not ui.confirm("ОПАСНО", "«" .. e.name .. "» нужен для загрузки KPMN-OS! Вырезать?", false) then return end
+    items[#items + 1] = { path = p, name = e.name, dir = e.dir }
+  end
+  if cut and vfs.readOnly(path) then reportReadOnly() return end
+  clip = { items = items, cut = cut }
+  marked = {}
+  local what = #items == 1 and ("«" .. items[1].name .. "»") or ("элементов: " .. #items)
+  ui.message("Буфер", what .. (cut and " вырезано: вставьте в нужной папке (F6)." or " скопировано в буфер."))
 end
+
+local function copyToBuffer() toBuffer(false) end
+local function cutToBuffer() toBuffer(true) end
 
 local function uniqueName(dst)
   local base, n = dst, 1
@@ -426,31 +497,56 @@ local function pasteTree(src, dst, st)
 end
 
 local function pasteBuffer()
-  if not clip then ui.message("Буфер пуст", "Сначала скопируйте файл или папку (F5).") return end
-  if not vfs.exists(clip.path) then ui.message("Ошибка", "Источник больше не существует.") clip = nil return end
+  if not clip then ui.message("Буфер пуст", "Сначала скопируйте (F5, Ctrl+C) или вырежьте (Ctrl+X) файлы.") return end
+  local items = {}
+  for _, it in ipairs(clip.items) do
+    if vfs.exists(it.path) then items[#items + 1] = it end
+  end
+  if #items == 0 then ui.message("Ошибка", "Источники больше не существуют.") clip = nil return end
   if not canWriteHere() then return end
-  if vfs.isDir(clip.path) and (path .. "/"):sub(1, #clip.path + 1) == clip.path .. "/" then
-    ui.message("Нельзя", "Папку нельзя вставить саму в себя.")
-    return
+  local st = { count = 0, skipped = 0, multi = #items > 1 }
+  local moved, aborted, errs, lastName = 0, false, {}, nil
+  for _, it in ipairs(items) do
+    if it.dir and (path .. "/"):sub(1, #it.path + 1) == it.path .. "/" then
+      errs[#errs + 1] = "папку «" .. it.name .. "» нельзя вставить саму в себя"
+    elseif clip.cut and vfs.dirname(it.path) == path then
+      -- вырезано и вставлено в ту же папку: ничего не меняется
+    else
+      if it.dir then st.multi = true end
+      st.err = nil
+      local s0 = st.skipped
+      local res = pasteTree(it.path, vfs.join(path, it.name), st)
+      if res == false then aborted = true break end
+      lastName = it.name
+      if st.err then errs[#errs + 1] = tostring(st.err)
+      elseif clip.cut and st.skipped == s0 then
+        if vfs.remove(it.path) then moved = moved + 1 else errs[#errs + 1] = "не удалось удалить источник «" .. it.name .. "»" end
+      end
+    end
   end
-  local dst = vfs.join(path, clip.name)
-  local st = { count = 0, skipped = 0, multi = vfs.isDir(clip.path) }
-  local res = pasteTree(clip.path, dst, st)
+  local wasCut = clip.cut
+  if wasCut and not aborted and #errs == 0 then clip = nil end
+  marked = {}
   load()
-  for i, en in ipairs(entries) do if en.name == clip.name then sel = i break end end
-  redraw()
-  if res == false then
-    ui.message("Копирование", "Прервано. Скопировано файлов: " .. st.count)
-  elseif st.err then
-    ui.message("Копирование", "Скопировано: " .. st.count .. ", пропущено: " .. st.skipped .. "\nОшибка: " .. tostring(st.err))
-  else
-    ui.message("Копирование", "Готово. Скопировано файлов: " .. st.count .. (st.skipped > 0 and (", пропущено: " .. st.skipped) or ""))
+  if lastName then
+    for i, en in ipairs(entries) do if en.name == lastName then sel = i break end end
   end
+  redraw()
+  local head = "Скопировано файлов: " .. st.count .. (st.skipped > 0 and (", пропущено: " .. st.skipped) or "") ..
+    (wasCut and (", перенесено элементов: " .. moved) or "")
+  if aborted then ui.message("Вставка", "Прервано. " .. head)
+  elseif #errs > 0 then ui.message("Вставка", head .. "\nОшибка: " .. errs[1] .. (#errs > 1 and (" (и ещё " .. (#errs - 1) .. ")") or ""))
+  else ui.message("Вставка", "Готово. " .. head) end
 end
 
 local function viewBuffer()
   if not clip then ui.message("Буфер пуст", "В буфере ничего нет.") return end
-  ui.message("Буфер", (clip.dir and "Папка: " or "Файл: ") .. clip.name .. "\nИсточник: " .. clip.path)
+  local names = {}
+  for i, it in ipairs(clip.items) do
+    if i > 6 then names[#names + 1] = "... и ещё " .. (#clip.items - 6) break end
+    names[#names + 1] = (it.dir and "[папка] " or "") .. it.name
+  end
+  ui.message("Буфер" .. (clip.cut and " (вырезано)" or ""), table.concat(names, "\n") .. "\nИсточник: " .. vfs.dirname(clip.items[1].path))
 end
 
 local function clearBuffer()
@@ -486,6 +582,7 @@ local menus = {
     { "О системе", settings.about },
     { "Конфигурация", function()
         if settings.config(redraw) then
+          layout()
           load()
         end
       end },
@@ -554,6 +651,8 @@ local function contextMenu()
   elseif e.dir then
     add("Открыть", function() openEntry(e) end)
     add("Копировать", function() copyToBuffer(e) end)
+    add("Вырезать", function() cutToBuffer() end)
+    add(marked[e.name] and "Снять отметку" or "Отметить", function() marked[e.name] = (not marked[e.name]) or nil end)
     add("Переименовать", function() renameEntry(e) end)
     add("Удалить", function() deleteEntry(e) end)
   else
@@ -561,6 +660,8 @@ local function contextMenu()
     add("Править", function() editEntry(e) end)
     add("Просмотр", function() editEntry(e, true) end)
     add("Копировать", function() copyToBuffer(e) end)
+    add("Вырезать", function() cutToBuffer() end)
+    add(marked[e.name] and "Снять отметку" or "Отметить", function() marked[e.name] = (not marked[e.name]) or nil end)
     add("Переименовать", function() renameEntry(e) end)
     add("Удалить", function() deleteEntry(e) end)
   end
@@ -608,6 +709,20 @@ local function onKey(ev)
   elseif code >= 2 and code <= 5 then openMenu(code - 1) return
   elseif code >= 59 and code <= 68 then fkey(code - 58) return
   elseif code == 211 then deleteEntry(entries[sel]) redraw() return
+  elseif code == 210 or ev.ch == 32 then
+    local e = entries[sel]
+    if e and not e.up then marked[e.name] = (not marked[e.name]) or nil end
+    move(1)
+  elseif ev.ch == 1 then
+    local all, n = true, 0
+    for _, e in ipairs(entries) do
+      if not e.up then n = n + 1 if not marked[e.name] then all = false end end
+    end
+    marked = {}
+    if not all then for _, e in ipairs(entries) do if not e.up then marked[e.name] = true end end end
+  elseif ev.ch == 3 then copyToBuffer() redraw() return
+  elseif ev.ch == 24 then cutToBuffer() redraw() return
+  elseif ev.ch == 22 then pasteBuffer() return
   elseif code == 15 then contextMenu() return
   else return end
   redrawMain()
@@ -669,13 +784,8 @@ end
 -- ------------------------------------------------------------
 function desktop.run(startDir)
   cfg = sys.cfg
-  W, H = ui.W, ui.H
-  PER = math.max(3, H - 6)
-  sizeW = 12
-  sizeX = W - sizeW
-  typeW = 11
-  typeX = (W >= 50) and (sizeX - typeW - 1) or nil
-  nameW = (typeX and (typeX - 3) or (sizeX - 3))
+  layout()
+  marked = {}
   quitAction = nil
 
   local p = startDir

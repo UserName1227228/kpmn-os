@@ -130,7 +130,7 @@ function settings.themes(current, repaint)
     local where, note = status()
     ui.set(x + 2, y + vis + 2, usub(ui.pad(where, w - 4), 1, w - 4), ui.DIM, ui.INK)
     ui.set(x + 2, y + vis + 3, usub(ui.pad(note, w - 4), 1, w - 4), ui.ACC, ui.INK)
-    ui.set(x + 2, y + vis + 4, usub(ui.pad("Enter выбрать  Esc отмена  N новая  E править  Del удалить", w - 4), 1, w - 4), ui.DIM, ui.INK)
+    ui.set(x + 2, y + vis + 4, usub(ui.pad("Enter выбрать  Esc отмена  N новая  E прав.  Del удал.  U ссылка", w - 4), 1, w - 4), ui.DIM, ui.INK)
   end
 
   local function preview()
@@ -182,6 +182,28 @@ function settings.themes(current, repaint)
             if id then edit(id) else ui.message("Ошибка", tostring(err)) end
           end
           bg() drawAll()
+        elseif ch == "u" or ch == "г" then
+          local url = ui.input("Тема по ссылке", "Адрес файла темы (.txt; GitHub, pastebin):", "", 58)
+          if url and url:match("%S") then
+            url = url:match("^%s*(.-)%s*$")
+            local guess = url:match("([^/?#]+)%.[tT][xX][tT]") or ""
+            local name = ui.input("Имя темы", "Под каким именем сохранить (без .txt):", guess, 30)
+            if name and name ~= "" then
+              ui.progress("Тема", "Загрузка...", 0.5)
+              local id, w = T.fetch(url, name, false)
+              if not id and w == T.EXISTS and ui.confirm("Тема уже есть", "Заменить файл темы «" .. name .. "»?", false) then
+                id, w = T.fetch(url, name, true)
+              end
+              if id then
+                reselect(id)
+                ui.message("Тема загружена", "Тема «" .. id .. "» сохранена" ..
+                  ((type(w) == "table" and #w > 0) and (". Замечаний в файле: " .. #w .. " (откройте её через E).") or "."))
+              else
+                ui.message("Не удалось", tostring(w))
+              end
+            end
+          end
+          bg() drawAll()
         elseif ch == "e" or ch == "у" or ev.code == 62 then
           local id = list[sel]
           if T.isFile(id) then edit(id)
@@ -226,6 +248,17 @@ end
 --  Конфигурация (как "Configuration" в RedOS)
 --  Возвращает true, если настройки сохранены
 -- ------------------------------------------------------------
+-- доступные разрешения: не больше возможностей видеокарты и экрана
+local function resOptions()
+  local mw, mh = ui.gpu.maxResolution()
+  local out = {}
+  for _, r in ipairs({ { 50, 16 }, { 80, 25 }, { 100, 30 }, { 120, 40 }, { 160, 50 } }) do
+    if r[1] <= mw and r[2] <= mh then out[#out + 1] = r[1] .. "x" .. r[2] end
+  end
+  if #out == 0 then out[1] = mw .. "x" .. mh end
+  return out
+end
+
 function settings.config(repaint)
   local c = {}
   for k, v in pairs(sys.cfg) do c[k] = v end
@@ -242,6 +275,12 @@ function settings.config(repaint)
         if id then c.theme = id end
         if repaint then repaint() end
         ui.shadow(x, y, w, h)
+      end },
+    { "Разрешение экрана", function() return tostring(c.res) end, function()
+        local opts = resOptions()
+        local nxt = 1
+        for i, o in ipairs(opts) do if o == c.res then nxt = i % #opts + 1 end end
+        c.res = opts[nxt]
       end },
     { "Совместимость с OpenOS", function() return yn(c.compat ~= false) end, function() c.compat = not (c.compat ~= false) end },
     { "Запуск системы", function() return c.start == "shell" and "Терминал" or "Рабочий стол" end, function()
@@ -304,8 +343,10 @@ function settings.config(repaint)
           drawAll()
         elseif act == nrows + 1 then
           local themeChanged = (c.theme ~= sys.cfg.theme)
+          local resChanged = (c.res ~= sys.cfg.res)
           for k, v in pairs(c) do sys.cfg[k] = v end
           local ok, err = sys.saveConfig()
+          if resChanged then ui.setRes(sys.cfg.res) end
           if themeChanged then ui.setTheme(sys.cfg.theme) end
           if not ok then ui.message("Ошибка", "Не удалось сохранить настройки: " .. tostring(err)) end
           return true

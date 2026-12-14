@@ -53,6 +53,7 @@ end
 local newline = term.newline
 
 function term.put(s)
+  if term.sink then term.sink(tostring(s)) return end -- вывод перехвачен (конвейер, >)
   sync()
   s = tostring(s):gsub("\r", ""):gsub("\t", "    ")
   local first = true
@@ -102,6 +103,10 @@ function term.confirm(q)
 end
 
 function term.paged(lines)
+  if term.sink then
+    for _, l in ipairs(lines) do println(l) end
+    return
+  end
   local n = 0
   for _, l in ipairs(lines) do
     println(l)
@@ -128,6 +133,7 @@ function term.readline(prompt, opts)
   fg(ui.ACC) put(prompt or "") fg(ui.FG)
   local sx, sy = cx, cy
   local buf, pos, hist, lastlen = "", 0, #history + 1, 0
+  local tabList, tabIdx = nil, 0
 
   local function draw()
     local before = scrolled
@@ -165,6 +171,7 @@ function term.readline(prompt, opts)
     elseif e == "key_down" or e == "clipboard" then
       if e == "key_down" then
         local ch, code = a, b
+        if ch ~= 9 then tabList = nil end
         if code == 28 or code == 156 then
           draw()
           local off = (sx - 1) + ulen(buf)
@@ -189,10 +196,14 @@ function term.readline(prompt, opts)
           if hist < #history then hist = hist + 1 buf = history[hist] pos = ulen(buf)
           elseif hist == #history then hist = #history + 1 buf = "" pos = 0 end
         elseif ch == 9 and opts.hint then
-          local ok, list = pcall(opts.hint, buf, pos + 1)
-          if ok and type(list) == "table" and #list > 0 then
-            local first = tostring(list[1])
-            buf = first
+          -- Tab: подставляет первый вариант, повторный Tab листает остальные
+          if not tabList then
+            local ok, list = pcall(opts.hint, buf, pos + 1)
+            if ok and type(list) == "table" and #list > 0 then tabList, tabIdx = list, 0 end
+          end
+          if tabList then
+            tabIdx = tabIdx % #tabList + 1
+            buf = tostring(tabList[tabIdx])
             pos = ulen(buf)
           end
         elseif ch == 3 then
